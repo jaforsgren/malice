@@ -1,0 +1,7 @@
+version: v1
+rules:
+  - name: test
+    matcher:
+      paths: ["/api"
+    action:
+      type: delay

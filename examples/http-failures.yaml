@@ -1,0 +1,207 @@
+# Malice HTTP Failure Injection Configuration
+# Version: v1
+#
+# This configuration defines rules for injecting failures into HTTP traffic.
+# Each rule specifies what to match, when to activate, and what failure to inject.
+
+version: v1
+
+# Global defaults applied to all rules unless overridden
+defaults:
+  enabled: true
+  probability: 1.0  # 1.0 = 100% (always), 0.5 = 50% chance
+
+# Rules are evaluated in order. First matching rule wins.
+rules:
+  # Rule 1: Simulate intermittent database timeouts
+  - name: database-timeout
+    enabled: true
+
+    # Matcher defines when this rule applies
+    matcher:
+      # Match specific HTTP methods
+      methods: [POST, PUT]
+
+      # Match path patterns (supports glob-style wildcards)
+      paths:
+        - "/api/users/*"
+        - "/api/orders/*"
+
+      # Match request headers (all conditions must match)
+      headers:
+        Content-Type: "application/json"
+
+    # Probability of injection when matcher succeeds
+    # 0.3 = 30% of matching requests will have failure injected
+    probability: 0.3
+
+    # Action defines what failure to inject
+    action:
+      type: delay
+      duration: 5s  # Add 5 second delay before responding
+
+  # Rule 2: Return 503 Service Unavailable for specific endpoint
+  - name: payment-service-down
+    enabled: true
+
+    matcher:
+      methods: [POST]
+      paths:
+        - "/api/payments/process"
+
+    probability: 0.1  # 10% failure rate
+
+    action:
+      type: error
+      status_code: 503
+      # Optional: custom response body
+      body: '{"error": "payment service temporarily unavailable"}'
+      headers:
+        Content-Type: "application/json"
+        Retry-After: "30"
+
+  # Rule 3: Inject network latency for all API calls
+  - name: slow-network
+    enabled: false  # Disabled by default
+
+    matcher:
+      paths:
+        - "/api/*"
+
+    probability: 1.0  # Always apply when enabled
+
+    action:
+      type: delay
+      # Random delay between min and max
+      duration_min: 100ms
+      duration_max: 500ms
+
+  # Rule 4: Abort connection mid-stream
+  - name: connection-reset
+    enabled: true
+
+    matcher:
+      methods: [GET]
+      paths:
+        - "/api/downloads/*"
+
+    probability: 0.05  # 5% of download requests
+
+    action:
+      type: abort
+      # When to abort: before_response, after_headers, mid_body
+      timing: mid_body
+
+  # Rule 5: Return rate limit errors
+  - name: rate-limit-exceeded
+    enabled: true
+
+    matcher:
+      # Match any path
+      paths: ["/*"]
+
+      # Match requests with specific query parameters
+      query_params:
+        api_key: "test-*"  # Wildcard matching
+
+    probability: 0.2  # 20% of test API key requests
+
+    action:
+      type: error
+      status_code: 429
+      body: '{"error": "rate limit exceeded"}'
+      headers:
+        Content-Type: "application/json"
+        X-RateLimit-Remaining: "0"
+        X-RateLimit-Reset: "60"
+
+  # Rule 6: Slow response streaming (trickle bytes)
+  - name: slow-streaming
+    enabled: true
+
+    matcher:
+      paths:
+        - "/api/stream/*"
+
+    probability: 0.15
+
+    action:
+      type: throttle
+      # Limit bandwidth to simulate slow connection
+      bytes_per_second: 1024  # 1KB/s
+
+  # Rule 7: Return malformed response
+  - name: corrupt-response
+    enabled: false
+
+    matcher:
+      methods: [GET]
+      paths:
+        - "/api/data/*"
+
+    probability: 0.05
+
+    action:
+      type: corrupt
+      # Corruption strategies: truncate, invalid_json, random_bytes
+      strategy: invalid_json
+
+  # Rule 8: Conditional failure based on request body
+  - name: invalid-order-amount
+    enabled: true
+
+    matcher:
+      methods: [POST]
+      paths:
+        - "/api/orders"
+
+      # Match against JSON request body (JSONPath-like syntax)
+      body:
+        # Inject failure if order amount > 1000
+        json_path: "$.amount"
+        operator: ">"
+        value: 1000
+
+    probability: 1.0
+
+    action:
+      type: error
+      status_code: 400
+      body: '{"error": "amount exceeds daily limit"}'
+
+  # Rule 9: Inject random errors for chaos testing
+  - name: random-chaos
+    enabled: false
+
+    matcher:
+      paths: ["/*"]
+
+    probability: 0.01  # 1% of all requests
+
+    action:
+      # Use random action from list
+      type: random
+      choices:
+        - type: error
+          status_code: 500
+        - type: error
+          status_code: 502
+        - type: delay
+          duration: 3s
+        - type: abort
+          timing: mid_body
+
+  # Rule 10: Timeout simulation
+  - name: gateway-timeout
+    enabled: true
+
+    matcher:
+      paths:
+        - "/api/external/*"
+
+    probability: 0.1
+
+    action:
+      type: timeout
+      # Don't respond at all - let client timeout
+      duration: 30s  # Hold connection open for 30s then close

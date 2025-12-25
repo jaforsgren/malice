@@ -1,0 +1,164 @@
+# Advanced malice configuration
+# Demonstrates complex matching, conditional failures, and varied injection types
+
+version: v1
+
+rules:
+  # Fail large transactions based on request body content
+  - name: high-value-transaction-failure
+    enabled: true
+    matcher:
+      methods: [POST]
+      paths:
+        - "/api/transactions"
+      headers:
+        Content-Type: "application/json"
+      # Only match if transaction amount exceeds threshold
+      body:
+        json_path: "$.amount"
+        operator: ">"
+        value: 10000
+    probability: 0.8  # 80% of high-value transactions fail
+    action:
+      type: error
+      status_code: 422
+      body: '{"error": "transaction requires additional verification", "code": "VERIFICATION_REQUIRED"}'
+      headers:
+        Content-Type: "application/json"
+
+  # Simulate flaky external service with random failures
+  - name: external-api-chaos
+    matcher:
+      paths:
+        - "/api/external/*"
+    probability: 0.2  # 20% failure rate
+    action:
+      type: random
+      choices:
+        # 33% chance of timeout
+        - type: timeout
+          duration: 10s
+        # 33% chance of 502 bad gateway
+        - type: error
+          status_code: 502
+          body: '{"error": "upstream service unavailable"}'
+        # 33% chance of connection reset
+        - type: abort
+          timing: before_response
+
+  # Rate limit test API keys aggressively
+  - name: test-key-rate-limit
+    matcher:
+      query_params:
+        # Match test keys or development keys
+        api_key: "test-*"
+      headers:
+        # Except for internal testing
+        X-Internal-Test: "!true"  # NOT operator
+    probability: 0.3
+    action:
+      type: error
+      status_code: 429
+      headers:
+        X-RateLimit-Limit: "100"
+        X-RateLimit-Remaining: "0"
+        X-RateLimit-Reset: "3600"
+        Retry-After: "60"
+
+  # Simulate degraded network for file uploads
+  - name: slow-upload
+    matcher:
+      methods: [POST, PUT]
+      paths:
+        - "/api/files/upload"
+        - "/api/media/upload"
+      headers:
+        Content-Type: "multipart/form-data"
+    probability: 0.15
+    action:
+      type: throttle
+      bytes_per_second: 10240  # Limit to 10KB/s
+
+  # Inject variable latency during peak hours simulation
+  - name: peak-hour-latency
+    enabled: true
+    matcher:
+      paths: ["/*"]
+    probability: 1.0
+    action:
+      type: delay
+      # Random delay between 200ms and 2s
+      duration_min: 200ms
+      duration_max: 2s
+
+  # Corrupt responses for specific data export endpoint
+  - name: corrupt-export
+    enabled: false  # Enable during chaos drills only
+    matcher:
+      methods: [GET]
+      paths:
+        - "/api/exports/*/download"
+      query_params:
+        format: "json"
+    probability: 0.05
+    action:
+      type: corrupt
+      strategy: truncate
+
+  # Abort streaming responses mid-transfer
+  - name: broken-stream
+    matcher:
+      paths:
+        - "/api/stream/*"
+        - "/api/events"
+    probability: 0.1
+    action:
+      type: abort
+      timing: mid_body
+
+  # Authentication service degradation
+  - name: auth-service-down
+    matcher:
+      methods: [POST]
+      paths:
+        - "/api/auth/login"
+        - "/api/auth/refresh"
+    probability: 0.05
+    action:
+      type: error
+      status_code: 503
+      body: '{"error": "authentication service unavailable", "retry": true}'
+      headers:
+        Content-Type: "application/json"
+        Retry-After: "5"
+
+  # Database connection pool exhaustion simulation
+  - name: database-timeout
+    matcher:
+      # Any endpoint that likely hits database
+      paths:
+        - "/api/users/*"
+        - "/api/orders/*"
+        - "/api/inventory/*"
+      methods: [GET, POST, PUT, DELETE]
+    probability: 0.1
+    action:
+      type: delay
+      duration: 30s  # Simulate long-running query
+
+  # Webhook delivery failures
+  - name: webhook-failure
+    matcher:
+      paths:
+        - "/webhooks/*"
+      headers:
+        X-Webhook-Signature: "*"  # Must have signature header
+    probability: 0.2
+    action:
+      type: random
+      choices:
+        - type: error
+          status_code: 500
+        - type: timeout
+          duration: 5s
+        - type: abort

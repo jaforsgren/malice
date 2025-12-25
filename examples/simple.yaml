@@ -1,0 +1,30 @@
+# Minimal malice configuration example
+# This demonstrates the simplest possible failure injection setup
+
+version: v1
+
+# Apply 50% probability to all rules by default
+defaults:
+  probability: 0.5
+
+rules:
+  # Add 2 second delay to all API calls
+  - name: slow-api
+    matcher:
+      paths:
+        - "/api/*"
+    action:
+      type: delay
+      duration: 2s
+
+  # Return 503 for payment endpoints 10% of the time
+  - name: payment-unavailable
+    matcher:
+      methods: [POST]
+      paths:
+        - "/api/payments/process"
+    probability: 0.1  # Override default
+    action:
+      type: error
+      status_code: 503
+      body: '{"error": "service temporarily unavailable"}'

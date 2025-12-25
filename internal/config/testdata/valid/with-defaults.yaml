@@ -1,0 +1,14 @@
+version: v1
+
+defaults:
+  enabled: true
+  probability: 0.5
+
+rules:
+  - name: inherits-defaults
+    matcher:
+      methods: [POST]
+      paths: ["/api/users"]
+    action:
+      type: error
+      status_code: 503

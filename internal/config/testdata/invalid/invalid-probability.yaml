@@ -1,0 +1,10 @@
+version: v1
+
+rules:
+  - name: bad-probability
+    probability: 1.5
+    matcher:
+      paths: ["/api"]
+    action:
+      type: delay
+      duration: 1s
