@@ -6,6 +6,7 @@ import (
 
 	"github.com/johanforsgren/malice/internal/config"
 	"github.com/johanforsgren/malice/internal/log"
+	"github.com/johanforsgren/malice/internal/metrics"
 	"github.com/johanforsgren/malice/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -94,7 +95,41 @@ var statusCmd = &cobra.Command{
 	Short: "Show active failure injections",
 	Long:  `Display status of all running failure injections.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Println("status - not implemented")
+		output, _ := cmd.Flags().GetString("output")
+
+		logger.Debug().
+			Str("output_format", output).
+			Msg("getting status")
+
+		collector := metrics.Global()
+		snapshot := collector.GetSnapshot()
+
+		var format metrics.OutputFormat
+		switch output {
+		case "json":
+			format = metrics.FormatJSON
+		case "yaml":
+			format = metrics.FormatYAML
+		case "table":
+			format = metrics.FormatTable
+		default:
+			logger.Warn().
+				Str("output_format", output).
+				Msg("unknown output format, defaulting to table")
+			format = metrics.FormatTable
+		}
+
+		result, err := snapshot.Format(format)
+		if err != nil {
+			logger.Error().
+				Err(err).
+				Str("output_format", output).
+				Msg("failed to format output")
+			fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
+			os.Exit(1)
+		}
+
+		fmt.Print(result)
 	},
 }
 
