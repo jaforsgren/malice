@@ -1,284 +1,165 @@
 # Malice
 
-A production-grade HTTP failure injection tool for chaos engineering.
+HTTP failure injection proxy. Breaks your traffic in controlled ways.
 
-Malice allows you to inject controlled failures into HTTP traffic to test system resilience, validate error handling, and improve observability.
+## What This Is
 
-## Requirements
+A reverse proxy that intercepts HTTP requests and injects failures based on rules you define. It sits between your client and server, matches requests against patterns, and randomly applies configured failures with specified probabilities.
 
-- Go 1.22 or higher
+Used to test if your application handles errors correctly.
+
+## WARNING
+
+**Read this before running malice.**
+
+This tool deliberately breaks HTTP traffic. It will:
+
+- Drop connections
+- Return error responses
+- Add latency to requests
+- Corrupt response bodies
+- Throttle bandwidth
+
+Running malice means you are intentionally degrading service quality. This is the point.
+
+**Do not:**
+
+- Run against production systems without explicit approval and a rollback plan
+- Use against third-party APIs or services you don't control
+- Deploy without understanding the blast radius
+- Enable without monitoring and alerting in place
 
 ## Installation
 
-```bash
-make install
-```
-
-## Quick Start
-
-### Validate a Configuration
+Requires Go 1.22+.
 
 ```bash
-malice validate -f examples/simple.yaml
+git clone <repository>
+cd malice
+make build
 ```
 
-### Start Injecting Failures
+Binary outputs to `./malice`.
 
-```bash
-malice start -f examples/simple.yaml --name my-chaos-test
-```
+## Usage
 
-### Check Status
-
-```bash
-malice status
-```
-
-### Stop Injection
-
-```bash
-malice stop --name my-chaos-test
-```
-
-## Configuration
-
-Malice uses YAML files to define failure injection rules. See [Configuration Schema](docs/config-schema-v1.md) for complete documentation.
-
-### Minimal Example
+Create a YAML configuration file defining failure rules:
 
 ```yaml
 version: v1
 
 rules:
-  - name: slow-api
+  - name: api-timeout
     matcher:
       paths: ["/api/*"]
-    probability: 0.5
+    probability: 0.1 # 10% of matching requests
     action:
-      type: delay
-      duration: 2s
+      type: error
+      status_code: 503
 ```
 
-### Example Configurations
+Start the proxy:
 
-- [simple.yaml](examples/simple.yaml) - Basic failure scenarios
-- [http-failures.yaml](examples/http-failures.yaml) - Comprehensive HTTP failures
-- [advanced.yaml](examples/advanced.yaml) - Complex matching and conditional failures
+```bash
+./malice start \
+  --file config.yaml \
+  --target http://localhost:3000 \
+  --listen :8080
+```
 
-### Documentation
+Traffic sent to `:8080` proxies to `localhost:3000` with failures injected per your rules.
 
-- [Configuration Schema v1](docs/config-schema-v1.md) - Complete schema reference
-- [Quick Reference](docs/config-quickref.md) - Common patterns and examples
+Stop with Ctrl+C.
+
+## Configuration
+
+Rules match on:
+
+- HTTP methods (GET, POST, etc.)
+- Path patterns with wildcards (`/api/*`, `*.json`)
+- Headers
+- Query parameters
+
+Actions available:
+
+- `delay` - Add latency
+- `error` - Return HTTP error status
+- `abort` - Close connection without response
+- `throttle` - Limit bandwidth
+- `timeout` - Hold connection then close
+- `random` - Pick random action from choices
+
+Probability is `0.0` to `1.0`. `1.0` means always inject, `0.1` means 10% of matching requests.
+
+First matching rule wins. Rules are evaluated in order.
+
+See `examples/http-failures.yaml` for comprehensive examples.
 
 ## Commands
 
 ```bash
-# Inject failures directly via CLI
-malice inject process --target myapp --action kill
-malice inject network --target eth0 --action latency --latency 200ms
-malice inject disk --target /data --action slow --delay 500ms
-malice inject resource --target myapp --action cpu --cpu-cores 2
-
-# Scenario management
-malice start -f scenario.yaml     # Start scenario from file
-malice stop --all                  # Stop all active injections
-malice status -o json              # View active injections
-malice validate -f scenario.yaml   # Validate configuration
+./malice validate -f config.yaml           # Validate config
+./malice start -f config.yaml -t URL       # Start proxy
+./malice status                            # Show metrics
+./malice status -o json                    # Metrics as JSON
 ```
-
-## Logging
-
-Malice uses structured JSON logging via [zerolog](https://github.com/rs/zerolog) for debugging, auditing, and replaying failures.
-
-### Configuration
-
-```bash
-# Set log level (trace, debug, info, warn, error, fatal)
-export MALICE_LOG_LEVEL=debug
-
-# Pretty console output for development
-export MALICE_LOG_PRETTY=true
-
-# Production mode (JSON output)
-export MALICE_LOG_LEVEL=info
-unset MALICE_LOG_PRETTY
-```
-
-### Example Output
-
-```json
-{
-  "timestamp": "2025-12-21T20:30:45.123Z",
-  "level": "info",
-  "component": "matcher",
-  "message": "rule matched",
-  "request_id": "req_7k9m3n2p",
-  "method": "POST",
-  "path": "/api/payments/process",
-  "rule_name": "payment-timeout",
-  "probability": 0.3,
-  "injected": true,
-  "action_type": "delay",
-  "delay_ms": 5000
-}
-```
-
-### Query Logs
-
-```bash
-# Find all injections for a specific request
-cat malice.log | jq 'select(.request_id == "req_7k9m3n2p")'
-
-# Show only errors
-cat malice.log | jq 'select(.level == "error")'
-
-# Calculate injection rates
-cat malice.log | jq -s 'group_by(.rule_name) | map({rule: .[0].rule_name, injected: map(select(.injected == true)) | length})'
-```
-
-### Documentation
-
-- [Logging Strategy](docs/logging-strategy.md) - Complete logging design and conventions
-- [Logging Examples](docs/logging-examples.md) - Usage patterns and integration
-- [Quick Reference](docs/logging-quickref.md) - Common logging patterns
 
 ## Metrics
 
-Malice tracks internal metrics (Prometheus-style counters and gauges) for observability.
+The proxy tracks:
 
-**Core metrics:**
-- `malice_requests_total` - Total HTTP requests processed
-- `malice_injections_total` - Failures injected by rule and action type
-- `malice_injections_active` - Currently running injections
-- `malice_errors_total` - Internal errors by component
+- Total requests processed
+- Rules matched and injections performed
+- Active injections
+- Drop rate (probability rejected)
 
-**View metrics:**
+View with `./malice status` or `./malice status -o json`.
+
+## Logging
+
+Structured JSON logs via zerolog.
+
 ```bash
-# Table format
-malice status
-
-# JSON format
-malice status -o json
-
-# YAML format
-malice status -o yaml
+export MALICE_LOG_LEVEL=debug  # trace, debug, info, warn, error
+export MALICE_LOG_PRETTY=true  # Human-readable output
 ```
 
-**Documentation:** [Metrics Reference](docs/metrics.md)
-
-## Safety
-
-Malice implements multiple safety guardrails to prevent accidental damage.
-
-**Required for execution:**
-```bash
-# Must set environment variable
-export MALICE_ENABLED=true
-
-# Destructive scenarios require confirmation
-malice start -f scenario.yaml --confirm
-```
-
-**Safety features:**
-- `--dry-run` mode to preview without executing
-- Target validation before injection
-- Graceful shutdown on Ctrl+C
-- Configuration validation before start
-- High probability warnings (> 80%)
-
-**Phase 1 limitations:**
-- HTTP failures only (no process/network/disk injection)
-- Explicit target specification required
-- No wildcard matching by default
-
-**Documentation:** [Safety Guardrails](docs/safety-guardrails.md)
+Logs include request IDs for tracing requests through the system.
 
 ## Testing
 
-Malice uses table-driven tests with real configuration files.
-
-**Run tests:**
 ```bash
-# All tests
-go test ./...
-
-# With race detector
-go test -race ./...
-
-# With coverage
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out
+go test ./...              # Run all tests
+go test -race ./...        # Race detector
+make test                  # Via Makefile
 ```
 
-**Test focus:**
-- CLI flag parsing (table-driven)
-- Configuration loading and validation
-- Rule matching logic
-- Metric collection
-
-**Documentation:** [Testing Approach](docs/testing-approach.md)
-
-## Development
-
-### Build
-
-```bash
-make build
-```
-
-### Run Tests
-
-```bash
-make test
-```
-
-### Format Code
-
-```bash
-make fmt
-```
-
-### Clean Build Artifacts
-
-```bash
-make clean
-```
+267 tests covering config, matcher, metrics, runner, and proxy packages.
 
 ## Project Structure
 
 ```
-malice/
-├── cmd/
-│   └── malice/              # Application entry point
-│       └── main.go
-├── internal/                # Private application code
-│   ├── cli/                 # CLI commands
-│   │   └── root.go
-│   └── version/             # Version information
-│       └── version.go
-├── docs/                    # Documentation
-│   ├── config-schema-v1.md  # Configuration schema reference
-│   └── config-quickref.md   # Quick reference guide
-├── examples/                # Example configurations
-│   ├── simple.yaml          # Minimal example
-│   ├── http-failures.yaml   # Comprehensive HTTP failures
-│   └── advanced.yaml        # Advanced patterns
-├── .gitignore
-├── Makefile
-├── README.md
-└── go.mod
+internal/
+├── cli/       # Cobra commands
+├── config/    # YAML loading and validation
+├── matcher/   # Request matching with probability
+├── metrics/   # Prometheus-style counters/gauges
+├── runner/    # Failure action executors
+├── proxy/     # HTTP reverse proxy
+├── log/       # Structured logging
+└── version/   # Version info
 ```
 
-## Architecture
+## Safety
 
-Malice is designed for HTTP failure injection with planned support for:
-- **Process failures** - kill, pause, crash processes
-- **Network failures** - latency, packet loss, partitions
-- **Disk failures** - slow I/O, ENOSPC, corruption
-- **Resource exhaustion** - CPU, memory, file descriptors
+This tool has no safety guardrails beyond configuration validation. It does what you tell it to do.
 
-See internal package structure documentation for implementation details.
+Validate your config before starting:
 
-## License
+```bash
+./malice validate -f config.yaml
+```
 
-Proprietary
+Start with low probability (< 0.1) and increase gradually.
+
+Monitor your metrics while running. If your error rate spikes beyond expectations, stop immediately.
