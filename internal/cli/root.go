@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/johanforsgren/malice/internal/config"
 	"github.com/johanforsgren/malice/internal/log"
 	"github.com/johanforsgren/malice/internal/metrics"
+	"github.com/johanforsgren/malice/internal/proxy"
 	"github.com/johanforsgren/malice/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -77,7 +82,101 @@ var startCmd = &cobra.Command{
 	Short: "Start a failure scenario from file",
 	Long:  `Start executing a failure scenario defined in a YAML or JSON file.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Println("start - not implemented")
+		file, _ := cmd.Flags().GetString("file")
+		target, _ := cmd.Flags().GetString("target")
+		listen, _ := cmd.Flags().GetString("listen")
+		scenarioName, _ := cmd.Flags().GetString("name")
+
+		logger.Info().
+			Str("config_file", file).
+			Str("target", target).
+			Str("listen", listen).
+			Msg("starting malice")
+
+		cfg, err := config.Load(file)
+		if err != nil {
+			logger.Error().
+				Err(err).
+				Str("config_file", file).
+				Msg("failed to load configuration")
+			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+			os.Exit(1)
+		}
+
+		if _, err := config.ValidateWithWarnings(cfg); err != nil {
+			logger.Error().
+				Err(err).
+				Str("config_file", file).
+				Msg("validation failed")
+			fmt.Fprintf(os.Stderr, "Validation failed: %v\n", err)
+			os.Exit(1)
+		}
+
+		collector := metrics.Global()
+
+		scenarioInfo := metrics.ScenarioInfo{
+			Name:       scenarioName,
+			ConfigFile: file,
+			Version:    cfg.Version,
+			StartedAt:  time.Now(),
+		}
+		if scenarioName == "" {
+			scenarioInfo.Name = "default"
+		}
+		collector.SetScenarioInfo(scenarioInfo)
+
+		proxyCfg := &proxy.Config{
+			ListenAddr: listen,
+			TargetURL:  target,
+			Rules:      cfg,
+		}
+
+		p, err := proxy.New(proxyCfg, collector)
+		if err != nil {
+			logger.Error().
+				Err(err).
+				Msg("failed to create proxy")
+			fmt.Fprintf(os.Stderr, "Error creating proxy: %v\n", err)
+			os.Exit(1)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		if err := p.Start(ctx); err != nil {
+			logger.Error().
+				Err(err).
+				Msg("failed to start proxy")
+			fmt.Fprintf(os.Stderr, "Error starting proxy: %v\n", err)
+			os.Exit(1)
+		}
+
+		fmt.Printf("Malice proxy started\n")
+		fmt.Printf("  Listening on: %s\n", listen)
+		fmt.Printf("  Proxying to:  %s\n", target)
+		fmt.Printf("  Scenario:     %s\n", scenarioInfo.Name)
+		fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
+		fmt.Printf("\nPress Ctrl+C to stop\n")
+
+		sigChan := make(chan os.Signal, 1)
+		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+
+		<-sigChan
+
+		fmt.Println("\nShutting down...")
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+
+		if err := p.Stop(shutdownCtx); err != nil {
+			logger.Error().
+				Err(err).
+				Msg("error during shutdown")
+			fmt.Fprintf(os.Stderr, "Error during shutdown: %v\n", err)
+			os.Exit(1)
+		}
+
+		logger.Info().Msg("malice stopped")
 	},
 }
 
@@ -232,8 +331,11 @@ func init() {
 
 	startCmd.Flags().StringP("file", "f", "", "Scenario file to execute (required)")
 	startCmd.Flags().String("name", "", "Name for this scenario execution")
+	startCmd.Flags().StringP("target", "t", "", "Target URL to proxy to (required)")
+	startCmd.Flags().StringP("listen", "l", ":8080", "Address to listen on")
 	startCmd.Flags().Bool("background", false, "Run scenario in background")
 	startCmd.MarkFlagRequired("file")
+	startCmd.MarkFlagRequired("target")
 
 	stopCmd.Flags().String("id", "", "ID of injection to stop")
 	stopCmd.Flags().String("name", "", "Name of injection to stop")
