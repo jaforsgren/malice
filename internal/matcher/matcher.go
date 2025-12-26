@@ -35,7 +35,10 @@ func NewWithSeed(rules []config.Rule, seed int64) *Matcher {
 }
 
 func (m *Matcher) Match(req *Request) *MatchResult {
-	reqLogger := log.WithRequest(log.ComponentMatcher, req.ID)
+	reqLogger := logger
+	if req.ID != "" {
+		reqLogger = logger.With().Str("request_id", req.ID).Logger()
+	}
 
 	for i := range m.rules {
 		rule := &m.rules[i]

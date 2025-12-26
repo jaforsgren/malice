@@ -1,6 +1,8 @@
 package log
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"time"
 
@@ -8,11 +10,18 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+type contextKey string
+
+const requestIDKey contextKey = "request_id"
+
+type Logger = zerolog.Logger
+
 const (
 	ComponentCLI             = "cli"
 	ComponentConfig          = "config"
 	ComponentMatcher         = "matcher"
 	ComponentRunner          = "runner"
+	ComponentProxy           = "proxy"
 	ComponentHTTP            = "http"
 	ComponentTarget          = "target"
 	ComponentFaultProcess    = "fault.process"
@@ -64,11 +73,25 @@ func With(component string) zerolog.Logger {
 	return log.With().Str("component", component).Logger()
 }
 
-func WithRequest(component, requestID string) zerolog.Logger {
-	return log.With().
-		Str("component", component).
-		Str("request_id", requestID).
-		Logger()
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDKey, requestID)
+}
+
+func GetRequestID(ctx context.Context) string {
+	if id, ok := ctx.Value(requestIDKey).(string); ok {
+		return id
+	}
+	return ""
+}
+
+func WithRequest(r *http.Request) zerolog.Logger {
+	logger := log.With().Logger()
+
+	if requestID := GetRequestID(r.Context()); requestID != "" {
+		logger = logger.With().Str("request_id", requestID).Logger()
+	}
+
+	return logger
 }
 
 func SanitizeAuthHeader(header string) string {
