@@ -577,6 +577,7 @@ func addChaosHeaders(w http.ResponseWriter, requestID string) {
 
 // addInjectionHeaders adds headers that indicate what chaos was injected
 func addInjectionHeaders(w http.ResponseWriter, ruleName, actionType string) {
+	w.Header().Set("X-Malice-Matched", "true")
 	w.Header().Set("X-Malice-Injected", "true")
 	w.Header().Set("X-Malice-Rule", ruleName)
 	w.Header().Set("X-Malice-Action", actionType)
