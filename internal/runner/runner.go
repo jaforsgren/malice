@@ -5,6 +5,8 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/johanforsgren/malice/internal/config"
@@ -63,7 +65,9 @@ type ActionResult struct {
 	ShouldAbort   bool
 	AbortTiming   string
 	ThrottleRate  int64
-	CorruptChance float64
+	ShouldCorrupt bool
+	CorruptMode   string
+	CorruptRate   float64
 }
 
 func (r *Runner) ExecuteHTTP(ctx context.Context, action *config.Action, ruleName string, w http.ResponseWriter) *ActionResult {
@@ -72,14 +76,20 @@ func (r *Runner) ExecuteHTTP(ctx context.Context, action *config.Action, ruleNam
 	}
 
 	switch action.Type {
+	case "pass":
+		r.executePassHTTP(action, ruleName)
 	case "delay":
 		r.executeDelayHTTP(ctx, action, ruleName)
 	case "error":
 		r.executeErrorHTTP(action, ruleName, result)
-	case "abort":
+	case "abort", "drop":
 		r.executeAbortHTTP(action, ruleName, result)
 	case "throttle":
 		r.executeThrottleHTTP(action, ruleName, result)
+	case "corrupt":
+		r.executeCorruptHTTP(action, ruleName, result)
+	case "kill":
+		r.executeKillHTTP(action, ruleName)
 	case "random":
 		r.executeRandomHTTP(ctx, action, ruleName, w, result)
 	default:
@@ -126,6 +136,14 @@ func (r *Runner) executeDelay(ctx context.Context, action *config.Action, ruleNa
 
 	r.collector.CompleteInjection("delay")
 	return nil
+}
+
+func (r *Runner) executePassHTTP(action *config.Action, ruleName string) {
+	logger.Info().
+		Str("rule", ruleName).
+		Msg("pass action - request continues unchanged")
+
+	r.collector.RecordInjection(ruleName, "pass")
 }
 
 func (r *Runner) executeDelayHTTP(ctx context.Context, action *config.Action, ruleName string) {
@@ -197,6 +215,30 @@ func (r *Runner) executeThrottleHTTP(action *config.Action, ruleName string, res
 	r.executeThrottle(action, ruleName)
 
 	result.ThrottleRate = action.BytesPerSecond
+}
+
+func (r *Runner) executeCorruptHTTP(action *config.Action, ruleName string, result *ActionResult) {
+	mode := action.Mode
+	if mode == "" {
+		mode = "truncate"
+	}
+
+	rate := action.Rate
+	if rate == 0 && mode != "truncate" {
+		rate = 0.01
+	}
+
+	logger.Info().
+		Str("rule", ruleName).
+		Str("mode", mode).
+		Float64("rate", rate).
+		Msg("injecting corruption")
+
+	r.collector.RecordInjection(ruleName, "corrupt")
+
+	result.ShouldCorrupt = true
+	result.CorruptMode = mode
+	result.CorruptRate = rate
 }
 
 func (r *Runner) executeCorrupt(action *config.Action, ruleName string) error {
@@ -328,4 +370,36 @@ func (tr *ThrottledReader) Read(p []byte) (int, error) {
 	}
 
 	return n, err
+}
+
+func (r *Runner) executeKillHTTP(action *config.Action, ruleName string) {
+	exitCode := action.ExitCode
+	if exitCode < 1 || exitCode > 255 {
+		exitCode = 1
+	}
+
+	gracePeriod := 5 * time.Second
+	if action.GracePeriod != "" {
+		if parsed, err := time.ParseDuration(action.GracePeriod); err == nil {
+			gracePeriod = parsed
+		}
+	}
+
+	logger.Fatal().
+		Str("rule", ruleName).
+		Int("exit_code", exitCode).
+		Dur("grace_period", gracePeriod).
+		Msg("kill action triggered - terminating process")
+
+	r.collector.RecordInjection(ruleName, "kill")
+
+	go func() {
+		time.Sleep(gracePeriod)
+		logger.Fatal().
+			Int("exit_code", exitCode).
+			Msg("grace period expired - hard exit")
+		os.Exit(exitCode)
+	}()
+
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }

@@ -1,6 +1,8 @@
 package matcher
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 )
 
@@ -134,4 +136,15 @@ func matchQueryParams(required map[string]string, requestParams map[string]strin
 	}
 
 	return true
+}
+
+func matchBodyHash(expectedHash string, body []byte) bool {
+	if expectedHash == "" {
+		return true
+	}
+
+	hash := sha256.Sum256(body)
+	actualHash := hex.EncodeToString(hash[:])
+
+	return actualHash == expectedHash
 }

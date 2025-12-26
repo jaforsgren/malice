@@ -19,11 +19,14 @@ var validHTTPMethods = map[string]bool{
 }
 
 var validActionTypes = map[string]bool{
+	"pass":     true,
 	"delay":    true,
 	"error":    true,
 	"abort":    true,
+	"drop":     true,
 	"throttle": true,
 	"corrupt":  true,
+	"kill":     true,
 	"timeout":  true,
 	"random":   true,
 }
@@ -35,9 +38,11 @@ var validAbortTimings = map[string]bool{
 }
 
 var validCorruptStrategies = map[string]bool{
-	"truncate":     true,
-	"invalid_json": true,
-	"random_bytes": true,
+	"truncate":       true,
+	"invalid_json":   true,
+	"random_bytes":   true,
+	"flip_bits":      true,
+	"insert_garbage": true,
 }
 
 var validBodyOperators = map[string]bool{
@@ -191,16 +196,20 @@ func validateAction(a *Action) error {
 	}
 
 	switch a.Type {
+	case "pass":
+		return nil // Pass action has no parameters to validate
 	case "delay":
 		return validateDelayAction(a)
 	case "error":
 		return validateErrorAction(a)
-	case "abort":
+	case "abort", "drop":
 		return validateAbortAction(a)
 	case "throttle":
 		return validateThrottleAction(a)
 	case "corrupt":
 		return validateCorruptAction(a)
+	case "kill":
+		return validateKillAction(a)
 	case "timeout":
 		return validateTimeoutAction(a)
 	case "random":
@@ -280,12 +289,39 @@ func validateThrottleAction(a *Action) error {
 }
 
 func validateCorruptAction(a *Action) error {
-	if a.Strategy == "" {
-		return fmt.Errorf("corrupt action requires 'strategy'")
+	mode := a.Mode
+	if mode == "" {
+		mode = a.Strategy
 	}
 
-	if !validCorruptStrategies[a.Strategy] {
-		return fmt.Errorf("invalid corrupt strategy %q, must be one of: truncate, invalid_json, random_bytes", a.Strategy)
+	if mode == "" {
+		mode = "truncate"
+	}
+
+	if !validCorruptStrategies[mode] {
+		return fmt.Errorf("invalid corrupt mode/strategy %q, must be one of: truncate, flip_bits, insert_garbage, invalid_json, random_bytes", mode)
+	}
+
+	if (mode == "flip_bits" || mode == "insert_garbage") && a.Rate < 0 {
+		return fmt.Errorf("rate must be >= 0 for mode %q", mode)
+	}
+
+	if a.Rate > 1.0 {
+		return fmt.Errorf("rate must be <= 1.0, got %f", a.Rate)
+	}
+
+	return nil
+}
+
+func validateKillAction(a *Action) error {
+	if a.ExitCode != 0 && (a.ExitCode < 1 || a.ExitCode > 255) {
+		return fmt.Errorf("exit_code must be between 1 and 255, got %d", a.ExitCode)
+	}
+
+	if a.GracePeriod != "" {
+		if _, err := time.ParseDuration(a.GracePeriod); err != nil {
+			return fmt.Errorf("invalid grace_period %q: %w", a.GracePeriod, err)
+		}
 	}
 
 	return nil

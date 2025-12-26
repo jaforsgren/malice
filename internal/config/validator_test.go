@@ -407,12 +407,11 @@ func TestValidateAction(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "corrupt with missing strategy",
+			name: "corrupt with missing strategy defaults to truncate",
 			action: &Action{
 				Type: "corrupt",
 			},
-			wantErr: true,
-			errMsg:  "requires 'strategy'",
+			wantErr: false,
 		},
 		{
 			name: "corrupt with invalid strategy",
@@ -421,7 +420,7 @@ func TestValidateAction(t *testing.T) {
 				Strategy: "invalid",
 			},
 			wantErr: true,
-			errMsg:  "invalid corrupt strategy",
+			errMsg:  "invalid corrupt mode/strategy",
 		},
 		{
 			name: "valid timeout action",

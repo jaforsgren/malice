@@ -20,11 +20,12 @@ type Rule struct {
 }
 
 type Matcher struct {
-	Methods     []string          `yaml:"methods"`
-	Paths       []string          `yaml:"paths"`
-	Headers     map[string]string `yaml:"headers"`
-	QueryParams map[string]string `yaml:"query_params"`
-	Body        *BodyMatcher      `yaml:"body"`
+	Methods        []string          `yaml:"methods"`
+	Paths          []string          `yaml:"paths"`
+	Headers        map[string]string `yaml:"headers"`
+	QueryParams    map[string]string `yaml:"query_params"`
+	Body           *BodyMatcher      `yaml:"body"`
+	BodyHashSHA256 string            `yaml:"body_hash_sha256"`
 }
 
 type BodyMatcher struct {
@@ -48,7 +49,12 @@ type Action struct {
 
 	BytesPerSecond int64 `yaml:"bytes_per_second"`
 
-	Strategy string `yaml:"strategy"`
+	Strategy string  `yaml:"strategy"`
+	Mode     string  `yaml:"mode"`
+	Rate     float64 `yaml:"rate"`
+
+	ExitCode     int    `yaml:"exit_code"`
+	GracePeriod  string `yaml:"grace_period"`
 
 	Choices []Action `yaml:"choices"`
 }

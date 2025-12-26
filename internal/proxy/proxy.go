@@ -141,6 +141,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if result.ShouldCorrupt {
+		p.handleCorrupt(w, r, result, reqLogger)
+		return
+	}
+
 	p.proxy.ServeHTTP(w, r)
 }
 
@@ -238,6 +243,52 @@ func (p *Proxy) handleThrottle(w http.ResponseWriter, r *http.Request, result *r
 	reqLogger.Debug().
 		Int64("bytes_written", written).
 		Msg("throttled response completed")
+}
+
+func (p *Proxy) handleCorrupt(w http.ResponseWriter, r *http.Request, result *runner.ActionResult, reqLogger log.Logger) {
+	reqLogger.Info().
+		Str("mode", result.CorruptMode).
+		Float64("rate", result.CorruptRate).
+		Msg("corrupting response")
+
+	req := r.Clone(r.Context())
+	req.URL.Scheme = p.target.Scheme
+	req.URL.Host = p.target.Host
+	req.Host = p.target.Host
+	req.RequestURI = ""
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		reqLogger.Error().Err(err).Msg("failed to proxy request for corruption")
+		http.Error(w, "Bad Gateway", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if err := p.runner.CorruptResponse(resp, result.CorruptMode, result.CorruptRate); err != nil {
+		reqLogger.Error().Err(err).Msg("failed to corrupt response")
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+
+	for key, values := range resp.Header {
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+
+	w.WriteHeader(resp.StatusCode)
+
+	written, err := io.Copy(w, resp.Body)
+	if err != nil {
+		reqLogger.Error().Err(err).Msg("error during corrupted copy")
+		p.collector.RecordInternalError("proxy", "corrupt_error")
+		return
+	}
+
+	reqLogger.Debug().
+		Int64("bytes_written", written).
+		Msg("corrupted response completed")
 }
 
 func (p *Proxy) modifyResponse(resp *http.Response) error {

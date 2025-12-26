@@ -143,6 +143,10 @@ func (m *Matcher) matchRule(rule *config.Rule, req *Request) bool {
 		return false
 	}
 
+	if !matchBodyHash(rule.Matcher.BodyHashSHA256, req.Body) {
+		return false
+	}
+
 	if rule.Matcher.Body != nil {
 		return false
 	}
