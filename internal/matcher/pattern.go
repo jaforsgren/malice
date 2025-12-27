@@ -18,6 +18,19 @@ func matchPattern(pattern, value string) bool {
 	return matchWildcard(pattern, value)
 }
 
+// matchWildcard performs glob-style pattern matching with * wildcards.
+//
+// Algorithm:
+//  1. Split pattern by * to get literal parts
+//  2. Search for each part sequentially in value
+//  3. Ensure first part matches at start (unless pattern starts with *)
+//  4. Ensure last part matches at end (unless pattern ends with *)
+//
+// Examples:
+//   - "api/*" matches "api/users" but not "web/api/users"
+//   - "*/users" matches "api/users" and "web/api/users"
+//   - "api/*/details" matches "api/users/details" but not "api/details"
+//   - "*" matches everything
 func matchWildcard(pattern, value string) bool {
 	if pattern == "*" {
 		return true

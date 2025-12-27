@@ -359,6 +359,18 @@ func NewThrottledReader(r io.Reader, bytesPerSecond int64) *ThrottledReader {
 
 // Read implements io.Reader with rate limiting.
 // It delays reads to maintain the configured bytes-per-second rate.
+//
+// Throttling algorithm:
+//  1. Calculate elapsed time since last read
+//  2. Determine max bytes allowed based on rate and elapsed time
+//  3. Limit read size to max allowed bytes (minimum 1 byte)
+//  4. Perform the actual read
+//  5. Calculate required delay: bytesRead / bytesPerSecond
+//  6. Sleep for the delay duration to enforce the rate limit
+//
+// Example: With rate=1024 bytes/sec and reading 512 bytes:
+//   - delay = 512 / 1024 * 1s = 0.5s
+//   - This ensures average throughput stays at 1024 bytes/sec
 func (tr *ThrottledReader) Read(p []byte) (int, error) {
 	if tr.rate <= 0 {
 		return tr.reader.Read(p)
