@@ -77,137 +77,180 @@ var injectResourceCmd = &cobra.Command{
 	},
 }
 
+type startOptions struct {
+	file         string
+	target       string
+	listen       string
+	scenarioName string
+	dryRun       bool
+}
+
 var startCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start a failure scenario from file",
 	Long:  `Start executing a failure scenario defined in a YAML or JSON file.`,
-	Run: func(cmd *cobra.Command, args []string) {
-		file, _ := cmd.Flags().GetString("file")
-		target, _ := cmd.Flags().GetString("target")
-		listen, _ := cmd.Flags().GetString("listen")
-		scenarioName, _ := cmd.Flags().GetString("name")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
+	Run:   runStartCommand,
+}
 
-		logger.Info().
+func runStartCommand(cmd *cobra.Command, args []string) {
+	opts := parseStartFlags(cmd)
+
+	logger.Info().
+		Str("config_file", opts.file).
+		Str("target", opts.target).
+		Str("listen", opts.listen).
+		Bool("dry_run", opts.dryRun).
+		Msg("starting malice")
+
+	cfg, warnings := loadAndValidateConfig(opts.file)
+
+	if opts.dryRun {
+		runDryRun(cfg, opts, warnings)
+		return
+	}
+
+	p := setupProxyServer(cfg, opts)
+	runProxyWithShutdown(p, opts)
+}
+
+func parseStartFlags(cmd *cobra.Command) startOptions {
+	file, _ := cmd.Flags().GetString("file")
+	target, _ := cmd.Flags().GetString("target")
+	listen, _ := cmd.Flags().GetString("listen")
+	scenarioName, _ := cmd.Flags().GetString("name")
+	dryRun, _ := cmd.Flags().GetBool("dry-run")
+
+	if scenarioName == "" {
+		scenarioName = "default"
+	}
+
+	return startOptions{
+		file:         file,
+		target:       target,
+		listen:       listen,
+		scenarioName: scenarioName,
+		dryRun:       dryRun,
+	}
+}
+
+func loadAndValidateConfig(file string) (*config.Config, []string) {
+	cfg, err := config.Load(file)
+	if err != nil {
+		logger.Error().
+			Err(err).
 			Str("config_file", file).
-			Str("target", target).
-			Str("listen", listen).
-			Bool("dry_run", dryRun).
-			Msg("starting malice")
+			Msg("failed to load configuration")
+		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+		os.Exit(1)
+	}
 
-		cfg, err := config.Load(file)
-		if err != nil {
-			logger.Error().
-				Err(err).
-				Str("config_file", file).
-				Msg("failed to load configuration")
-			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
-			os.Exit(1)
+	warnings, err := config.ValidateWithWarnings(cfg)
+	if err != nil {
+		logger.Error().
+			Err(err).
+			Str("config_file", file).
+			Msg("validation failed")
+		fmt.Fprintf(os.Stderr, "Validation failed: %v\n", err)
+		os.Exit(1)
+	}
+
+	return cfg, warnings
+}
+
+func runDryRun(cfg *config.Config, opts startOptions, warnings []string) {
+	fmt.Println("DRY RUN MODE - would execute:")
+	fmt.Printf("  Config file:  %s\n", opts.file)
+	fmt.Printf("  Scenario:     %s\n", opts.scenarioName)
+	fmt.Printf("  Listen on:    %s\n", opts.listen)
+	fmt.Printf("  Proxy to:     %s\n", opts.target)
+	fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
+
+	enabledCount := 0
+	for _, rule := range cfg.Rules {
+		if rule.Enabled {
+			enabledCount++
 		}
+	}
+	fmt.Printf("  Rules enabled: %d\n", enabledCount)
+	fmt.Println()
+	fmt.Print(config.Summary(cfg))
 
-		warnings, err := config.ValidateWithWarnings(cfg)
-		if err != nil {
-			logger.Error().
-				Err(err).
-				Str("config_file", file).
-				Msg("validation failed")
-			fmt.Fprintf(os.Stderr, "Validation failed: %v\n", err)
-			os.Exit(1)
+	if len(warnings) > 0 {
+		fmt.Println()
+		fmt.Println("Warnings:")
+		for _, warning := range warnings {
+			fmt.Printf("  - %s\n", warning)
 		}
+	}
+}
 
-		if scenarioName == "" {
-			scenarioName = "default"
-		}
+func setupProxyServer(cfg *config.Config, opts startOptions) *proxy.Proxy {
+	collector := metrics.New()
 
-		if dryRun {
-			fmt.Println("DRY RUN MODE - would execute:")
-			fmt.Printf("  Config file:  %s\n", file)
-			fmt.Printf("  Scenario:     %s\n", scenarioName)
-			fmt.Printf("  Listen on:    %s\n", listen)
-			fmt.Printf("  Proxy to:     %s\n", target)
-			fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
-			enabledCount := 0
-			for _, rule := range cfg.Rules {
-				if rule.Enabled {
-					enabledCount++
-				}
-			}
-			fmt.Printf("  Rules enabled: %d\n", enabledCount)
-			fmt.Println()
-			fmt.Print(config.Summary(cfg))
-			if len(warnings) > 0 {
-				fmt.Println()
-				fmt.Println("Warnings:")
-				for _, warning := range warnings {
-					fmt.Printf("  - %s\n", warning)
-				}
-			}
-			return
-		}
+	scenarioInfo := metrics.ScenarioInfo{
+		Name:       opts.scenarioName,
+		ConfigFile: opts.file,
+		Version:    cfg.Version,
+		StartedAt:  time.Now(),
+	}
+	collector.SetScenarioInfo(scenarioInfo)
 
-		collector := metrics.Global()
+	proxyCfg := &proxy.Config{
+		ListenAddr: opts.listen,
+		TargetURL:  opts.target,
+		Rules:      cfg,
+	}
 
-		scenarioInfo := metrics.ScenarioInfo{
-			Name:       scenarioName,
-			ConfigFile: file,
-			Version:    cfg.Version,
-			StartedAt:  time.Now(),
-		}
-		collector.SetScenarioInfo(scenarioInfo)
+	p, err := proxy.New(proxyCfg, collector)
+	if err != nil {
+		logger.Error().
+			Err(err).
+			Msg("failed to create proxy")
+		fmt.Fprintf(os.Stderr, "Error creating proxy: %v\n", err)
+		os.Exit(1)
+	}
 
-		proxyCfg := &proxy.Config{
-			ListenAddr: listen,
-			TargetURL:  target,
-			Rules:      cfg,
-		}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-		p, err := proxy.New(proxyCfg, collector)
-		if err != nil {
-			logger.Error().
-				Err(err).
-				Msg("failed to create proxy")
-			fmt.Fprintf(os.Stderr, "Error creating proxy: %v\n", err)
-			os.Exit(1)
-		}
+	if err := p.Start(ctx); err != nil {
+		logger.Error().
+			Err(err).
+			Msg("failed to start proxy")
+		fmt.Fprintf(os.Stderr, "Error starting proxy: %v\n", err)
+		os.Exit(1)
+	}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+	fmt.Printf("Malice proxy started\n")
+	fmt.Printf("  Listening on: %s\n", opts.listen)
+	fmt.Printf("  Proxying to:  %s\n", opts.target)
+	fmt.Printf("  Scenario:     %s\n", scenarioInfo.Name)
+	fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
+	fmt.Printf("\nPress Ctrl+C to stop\n")
 
-		if err := p.Start(ctx); err != nil {
-			logger.Error().
-				Err(err).
-				Msg("failed to start proxy")
-			fmt.Fprintf(os.Stderr, "Error starting proxy: %v\n", err)
-			os.Exit(1)
-		}
+	return p
+}
 
-		fmt.Printf("Malice proxy started\n")
-		fmt.Printf("  Listening on: %s\n", listen)
-		fmt.Printf("  Proxying to:  %s\n", target)
-		fmt.Printf("  Scenario:     %s\n", scenarioInfo.Name)
-		fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
-		fmt.Printf("\nPress Ctrl+C to stop\n")
+func runProxyWithShutdown(p *proxy.Proxy, opts startOptions) {
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	<-sigChan
 
-		<-sigChan
+	fmt.Println("\nShutting down...")
 
-		fmt.Println("\nShutting down...")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
 
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
+	if err := p.Stop(shutdownCtx); err != nil {
+		logger.Error().
+			Err(err).
+			Msg("error during shutdown")
+		fmt.Fprintf(os.Stderr, "Error during shutdown: %v\n", err)
+		os.Exit(1)
+	}
 
-		if err := p.Stop(shutdownCtx); err != nil {
-			logger.Error().
-				Err(err).
-				Msg("error during shutdown")
-			fmt.Fprintf(os.Stderr, "Error during shutdown: %v\n", err)
-			os.Exit(1)
-		}
-
-		logger.Info().Msg("malice stopped")
-	},
+	logger.Info().Msg("malice stopped")
 }
 
 var stopCmd = &cobra.Command{
@@ -230,7 +273,7 @@ var statusCmd = &cobra.Command{
 			Str("output_format", output).
 			Msg("getting status")
 
-		collector := metrics.Global()
+		collector := metrics.New()
 		snapshot := collector.GetSnapshot()
 
 		var format metrics.OutputFormat

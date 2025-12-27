@@ -214,3 +214,34 @@ type ScenarioInfo struct {
 	Version    string
 	StartedAt  time.Time
 }
+
+// MetricsCollector records injection statistics
+type MetricsCollector interface {
+	// Request tracking
+	RecordRequest(method string)
+	CompleteRequest()
+
+	// Rule evaluation tracking
+	RecordRuleEvaluation()
+	RecordRuleMatch(ruleName string)
+
+	// Injection tracking
+	RecordInjection(ruleName, actionType string)
+	CompleteInjection(actionType string)
+	RecordInjectionDropped(ruleName string)
+
+	// Action-specific metrics
+	RecordDelay(ruleName string, durationMS int64)
+	RecordError(ruleName string, statusCode int)
+	RecordAbort(ruleName, timing string)
+	RecordThrottle(ruleName string, bytes int64)
+	RecordInternalError(component, errorType string)
+
+	// Scenario management
+	SetScenarioInfo(info ScenarioInfo)
+	GetScenarioInfo() *ScenarioInfo
+
+	// Snapshot and reset
+	GetSnapshot() *Snapshot
+	Reset()
+}

@@ -435,19 +435,3 @@ func TestSnapshotUptime(t *testing.T) {
 	}
 }
 
-func TestGlobalCollector(t *testing.T) {
-	c1 := Global()
-	c2 := Global()
-
-	if c1 != c2 {
-		t.Error("Global() should return the same instance")
-	}
-
-	c1.RecordRequest("GET")
-
-	snapshot := c2.GetSnapshot()
-
-	if snapshot.TotalRequests() != 1 {
-		t.Error("Global collector not shared between calls")
-	}
-}

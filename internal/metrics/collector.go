@@ -6,11 +6,6 @@ import (
 	"time"
 )
 
-var (
-	globalCollector *Collector
-	once            sync.Once
-)
-
 type Collector struct {
 	RequestsTotal          *LabeledCounter
 	RequestsCurrent        *Gauge
@@ -30,13 +25,6 @@ type Collector struct {
 	ScenarioMeta           *ScenarioInfo
 	LastTriggerTime        map[string]time.Time
 	mu                     sync.RWMutex
-}
-
-func Global() *Collector {
-	once.Do(func() {
-		globalCollector = New()
-	})
-	return globalCollector
 }
 
 func New() *Collector {

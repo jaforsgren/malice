@@ -103,77 +103,91 @@ func New(cfg *Config, collector *metrics.Collector) (*Proxy, error) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Generate request ID first so it's available in panic recovery
 	requestID := generateRequestID()
+	defer p.recoverPanic(w, r, requestID)
 
-	// PANIC RECOVERY: Never let panics crash the proxy
-	// This is the last line of defense. If anything panics, we catch it,
-	// log it, increment metrics, and return 500 to the client.
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			logger.Error().
-				Interface("panic", recovered).
-				Str("method", r.Method).
-				Str("path", r.URL.Path).
-				Stack().
-				Msg("PANIC RECOVERED in proxy ServeHTTP")
-
-			p.collector.RecordInternalError("proxy", "panic")
-
-			// Try to send error response
-			// This might fail if headers already sent, but try anyway
-			if !headersSent(w) {
-				// Add chaos headers even for panic responses
-				w.Header().Set("X-Malice-Proxy", "active")
-				w.Header().Set("X-Malice-Request-ID", requestID)
-				w.Header().Set("X-Malice-Version", "phase3-hardened")
-				w.Header().Set("X-Malice-Status", "panic-recovered")
-				w.Header().Set("X-Malice-Error", "internal-panic")
-				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			}
-		}
-	}()
 	ctx := log.WithRequestID(r.Context(), requestID)
 	r = r.WithContext(ctx)
-
 	reqLogger := log.WithRequest(r)
 
+	p.logIncomingRequest(reqLogger, r)
+	p.collector.RecordRequest(r.Method)
+	defer p.collector.CompleteRequest()
+
+	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodySize)
+
+	req := p.parseRequest(r, requestID)
+	matchResult := p.matcher.Match(req)
+
+	if !p.handleNoMatch(matchResult, w, r, reqLogger) {
+		return
+	}
+
+	p.collector.RecordRuleMatch(matchResult.RuleName)
+
+	if !p.handleProbabilityCheck(matchResult, w, r, reqLogger) {
+		return
+	}
+
+	p.logInjection(reqLogger, matchResult)
+	addInjectionHeaders(w, matchResult.RuleName, matchResult.Rule.Action.Type)
+
+	result := p.runner.ExecuteHTTP(ctx, &matchResult.Rule.Action, matchResult.RuleName, w)
+
+	p.dispatchAction(w, r, result, matchResult.RuleName, requestID, reqLogger)
+}
+
+func (p *Proxy) recoverPanic(w http.ResponseWriter, r *http.Request, requestID string) {
+	if recovered := recover(); recovered != nil {
+		logger.Error().
+			Interface("panic", recovered).
+			Str("method", r.Method).
+			Str("path", r.URL.Path).
+			Stack().
+			Msg("PANIC RECOVERED in proxy ServeHTTP")
+
+		p.collector.RecordInternalError("proxy", "panic")
+
+		if !headersSent(w) {
+			w.Header().Set("X-Malice-Proxy", "active")
+			w.Header().Set("X-Malice-Request-ID", requestID)
+			w.Header().Set("X-Malice-Version", "phase3-hardened")
+			w.Header().Set("X-Malice-Status", "panic-recovered")
+			w.Header().Set("X-Malice-Error", "internal-panic")
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		}
+	}
+}
+
+func (p *Proxy) logIncomingRequest(reqLogger log.Logger, r *http.Request) {
 	reqLogger.Debug().
 		Str("method", r.Method).
 		Str("path", r.URL.Path).
 		Str("remote_addr", r.RemoteAddr).
 		Msg("incoming request")
+}
 
-	p.collector.RecordRequest(r.Method)
-	defer p.collector.CompleteRequest()
-
-	// LIMIT REQUEST BODY SIZE to prevent memory exhaustion
-	// If request exceeds limit, client gets 413 Request Entity Too Large
-	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodySize)
-
-	req := &matcher.Request{
+func (p *Proxy) parseRequest(r *http.Request, requestID string) *matcher.Request {
+	return &matcher.Request{
 		ID:          requestID,
 		Method:      r.Method,
 		Path:        r.URL.Path,
 		Headers:     convertHeaders(r.Header),
 		QueryParams: convertQueryParams(r.URL.Query()),
 	}
+}
 
-	matchResult := p.matcher.Match(req)
-
-	// NO RULE MATCHED: Forward request unchanged
-	// Still add chaos headers (via defer) so client knows it went through malice
+func (p *Proxy) handleNoMatch(matchResult *matcher.MatchResult, w http.ResponseWriter, r *http.Request, reqLogger log.Logger) bool {
 	if matchResult == nil {
 		reqLogger.Debug().Msg("no rule matched - forwarding")
 		w.Header().Set("X-Malice-Matched", "false")
 		p.proxy.ServeHTTP(w, r)
-		return
+		return false
 	}
+	return true
+}
 
-	p.collector.RecordRuleMatch(matchResult.RuleName)
-
-	// RULE MATCHED BUT PROBABILITY CHECK FAILED: Forward unchanged
-	// Add headers to show we matched but didn't inject
+func (p *Proxy) handleProbabilityCheck(matchResult *matcher.MatchResult, w http.ResponseWriter, r *http.Request, reqLogger log.Logger) bool {
 	if !matchResult.Injected {
 		reqLogger.Info().
 			Str("rule", matchResult.RuleName).
@@ -189,48 +203,41 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Malice-Reason", "probability-check-failed")
 
 		p.proxy.ServeHTTP(w, r)
-		return
+		return false
 	}
+	return true
+}
 
-	// INJECTION ACTIVE: Execute the chaos action
+func (p *Proxy) logInjection(reqLogger log.Logger, matchResult *matcher.MatchResult) {
 	reqLogger.Info().
 		Str("rule", matchResult.RuleName).
 		Str("action", matchResult.Rule.Action.Type).
 		Float64("probability", matchResult.Rule.Probability).
 		Float64("random_value", matchResult.RandValue).
 		Msg("INJECTING CHAOS")
+}
 
-	// Add injection headers so response screams that chaos happened
-	addInjectionHeaders(w, matchResult.RuleName, matchResult.Rule.Action.Type)
-
-	// Execute action - each handler is responsible for its own response
-	result := p.runner.ExecuteHTTP(ctx, &matchResult.Rule.Action, matchResult.RuleName, w)
-
-	// ABORT/DROP: Close connection immediately
+func (p *Proxy) dispatchAction(w http.ResponseWriter, r *http.Request, result *runner.ActionResult, ruleName string, requestID string, reqLogger log.Logger) {
 	if result.ShouldAbort {
-		p.handleAbort(w, result, matchResult.RuleName, requestID, reqLogger)
+		p.handleAbort(w, result, ruleName, requestID, reqLogger)
 		return
 	}
 
-	// ERROR: Return HTTP error status
 	if result.StatusCode > 0 {
-		p.handleError(w, result, matchResult.RuleName, requestID, reqLogger)
+		p.handleError(w, result, ruleName, requestID, reqLogger)
 		return
 	}
 
-	// THROTTLE: Slow down response transmission
 	if result.ThrottleRate > 0 {
-		p.handleThrottle(w, r, result, matchResult.RuleName, requestID, reqLogger)
+		p.handleThrottle(w, r, result, ruleName, requestID, reqLogger)
 		return
 	}
 
-	// CORRUPT: Mutate response bytes
 	if result.ShouldCorrupt {
-		p.handleCorrupt(w, r, result, matchResult.RuleName, requestID, reqLogger)
+		p.handleCorrupt(w, r, result, ruleName, requestID, reqLogger)
 		return
 	}
 
-	// PASS or DELAY: Forward request (delay already happened in runner)
 	p.proxy.ServeHTTP(w, r)
 }
 
