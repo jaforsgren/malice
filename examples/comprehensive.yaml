@@ -1,0 +1,163 @@
+version: v1
+
+# Comprehensive example demonstrating all failure injection capabilities
+
+rules:
+  # Fixed delay
+  - name: api-latency
+    matcher:
+      paths: ["/api/*"]
+      methods: [GET, POST]
+    probability: 0.2
+    action:
+      type: delay
+      duration: 500ms
+
+  # Variable delay range
+  - name: variable-latency
+    matcher:
+      paths: ["/api/slow/*"]
+    probability: 0.3
+    action:
+      type: delay
+      duration_min: 100ms
+      duration_max: 2s
+
+  # HTTP error with custom body
+  - name: service-unavailable
+    matcher:
+      methods: [POST]
+      paths: ["/api/payments"]
+    probability: 0.1
+    action:
+      type: error
+      status_code: 503
+      body: '{"error": "service temporarily unavailable"}'
+      headers:
+        Content-Type: "application/json"
+        Retry-After: "30"
+
+  # Rate limiting
+  - name: rate-limit
+    matcher:
+      query_params:
+        api_key: "test-*"
+    probability: 0.3
+    action:
+      type: error
+      status_code: 429
+      headers:
+        X-RateLimit-Limit: "100"
+        X-RateLimit-Remaining: "0"
+        Retry-After: "60"
+
+  # Connection abort before response
+  - name: connection-reset
+    matcher:
+      paths: ["/api/unreliable"]
+    probability: 0.15
+    action:
+      type: abort
+      timing: before_response
+
+  # Connection abort mid-body
+  - name: broken-stream
+    matcher:
+      paths: ["/api/stream/*"]
+    probability: 0.1
+    action:
+      type: abort
+      timing: mid_body
+
+  # Bandwidth throttling
+  - name: slow-download
+    matcher:
+      methods: [GET]
+      paths: ["/api/files/*"]
+    probability: 0.2
+    action:
+      type: throttle
+      bytes_per_second: 10240  # 10KB/s
+
+  # Response corruption - truncate
+  - name: corrupt-truncate
+    enabled: false
+    matcher:
+      paths: ["/api/data"]
+    probability: 0.05
+    action:
+      type: corrupt
+      mode: truncate
+
+  # Response corruption - bit flipping
+  - name: corrupt-bits
+    enabled: false
+    matcher:
+      paths: ["/api/binary/*"]
+    probability: 0.05
+    action:
+      type: corrupt
+      mode: flip_bits
+      rate: 0.01
+
+  # Invalid JSON corruption
+  - name: corrupt-json
+    enabled: false
+    matcher:
+      paths: ["/api/json"]
+      headers:
+        Content-Type: "application/json"
+    probability: 0.05
+    action:
+      type: corrupt
+      mode: invalid_json
+
+  # Timeout (hold connection then close)
+  - name: gateway-timeout
+    matcher:
+      paths: ["/api/external/*"]
+    probability: 0.1
+    action:
+      type: timeout
+      duration: 30s
+
+  # Random chaos
+  - name: random-failure
+    enabled: false
+    matcher:
+      paths: ["/*"]
+    probability: 0.05
+    action:
+      type: random
+      choices:
+        - type: error
+          status_code: 500
+        - type: error
+          status_code: 502
+        - type: delay
+          duration: 5s
+        - type: abort
+          timing: before_response
+
+  # Body content matching
+  - name: high-value-block
+    matcher:
+      methods: [POST]
+      paths: ["/api/transactions"]
+      body:
+        json_path: "$.amount"
+        operator: ">"
+        value: 10000
+    probability: 0.8
+    action:
+      type: error
+      status_code: 422
+      body: '{"error": "amount exceeds limit"}'
+
+  # Pass-through (explicitly allow)
+  - name: health-check-pass
+    matcher:
+      paths: ["/health", "/ready"]
+    probability: 1.0
+    action:
+      type: pass
