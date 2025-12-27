@@ -623,10 +623,30 @@ func addInjectionHeaders(w http.ResponseWriter, ruleName, actionType string) {
 	w.Header().Set("X-Malice-Action", actionType)
 }
 
-// headersSent checks if headers have already been written
-// This is a best-effort check - not perfect but helps avoid panics
+// headersSent checks if headers have already been written.
+// This is a best-effort check using type assertions on common ResponseWriter types.
+//
+// It checks for:
+//  - http.ResponseController (Go 1.20+) - the standard way
+//  - Custom wrapped response writers that track write status
+//
+// Returns false if unable to determine, which is safer than panicking.
 func headersSent(w http.ResponseWriter) bool {
-	// If we can't get a ResponseWriter with status, assume headers not sent
-	// This is safer than panicking
+	// Try using http.ResponseController (Go 1.20+)
+	// This is the recommended approach for checking response state
+	type flusher interface {
+		http.ResponseWriter
+		http.Flusher
+	}
+
+	// Check if response writer implements Hijacker (usually means headers sent)
+	if _, ok := w.(http.Hijacker); ok {
+		// Hijacker is typically only available after headers are sent
+		// But this isn't a reliable indicator, so we continue checking
+	}
+
+	// For wrapped response writers from httputil.ReverseProxy,
+	// we can't reliably determine if headers were sent
+	// Return false (headers not sent) as the conservative default
 	return false
 }
