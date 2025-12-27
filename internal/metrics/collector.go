@@ -28,6 +28,7 @@ type Collector struct {
 	RulesEnabled           *Gauge
 	ScenarioStartTime      *Gauge
 	ScenarioMeta           *ScenarioInfo
+	LastTriggerTime        map[string]time.Time
 	mu                     sync.RWMutex
 }
 
@@ -55,6 +56,7 @@ func New() *Collector {
 		RulesLoaded:            &Gauge{},
 		RulesEnabled:           &Gauge{},
 		ScenarioStartTime:      &Gauge{},
+		LastTriggerTime:        make(map[string]time.Time),
 	}
 }
 
@@ -79,6 +81,10 @@ func (c *Collector) RecordInjection(ruleName, actionType string) {
 	label := ruleName + ":" + actionType
 	c.InjectionsTotal.Inc(label)
 	c.InjectionsActive.Inc(actionType)
+
+	c.mu.Lock()
+	c.LastTriggerTime[ruleName] = time.Now()
+	c.mu.Unlock()
 }
 
 func (c *Collector) CompleteInjection(actionType string) {
@@ -143,10 +149,18 @@ func (c *Collector) Reset() {
 	c.ScenarioStartTime.Reset()
 	c.mu.Lock()
 	c.ScenarioMeta = nil
+	c.LastTriggerTime = make(map[string]time.Time)
 	c.mu.Unlock()
 }
 
 func (c *Collector) GetSnapshot() *Snapshot {
+	c.mu.RLock()
+	lastTrigger := make(map[string]time.Time)
+	for k, v := range c.LastTriggerTime {
+		lastTrigger[k] = v
+	}
+	c.mu.RUnlock()
+
 	return &Snapshot{
 		RequestsTotal:          c.RequestsTotal.GetAll(),
 		RequestsCurrent:        c.RequestsCurrent.Get(),
@@ -164,6 +178,7 @@ func (c *Collector) GetSnapshot() *Snapshot {
 		RulesEnabled:           c.RulesEnabled.Get(),
 		ScenarioStartTime:      c.ScenarioStartTime.Get(),
 		ScenarioInfo:           c.GetScenarioInfo(),
+		LastTriggerTime:        lastTrigger,
 	}
 }
 
@@ -184,6 +199,7 @@ type Snapshot struct {
 	RulesEnabled           int64
 	ScenarioStartTime      int64
 	ScenarioInfo           *ScenarioInfo
+	LastTriggerTime        map[string]time.Time
 }
 
 func (s *Snapshot) TotalRequests() int64 {

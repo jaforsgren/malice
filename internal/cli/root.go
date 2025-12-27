@@ -86,11 +86,13 @@ var startCmd = &cobra.Command{
 		target, _ := cmd.Flags().GetString("target")
 		listen, _ := cmd.Flags().GetString("listen")
 		scenarioName, _ := cmd.Flags().GetString("name")
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 		logger.Info().
 			Str("config_file", file).
 			Str("target", target).
 			Str("listen", listen).
+			Bool("dry_run", dryRun).
 			Msg("starting malice")
 
 		cfg, err := config.Load(file)
@@ -103,13 +105,44 @@ var startCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		if _, err := config.ValidateWithWarnings(cfg); err != nil {
+		warnings, err := config.ValidateWithWarnings(cfg)
+		if err != nil {
 			logger.Error().
 				Err(err).
 				Str("config_file", file).
 				Msg("validation failed")
 			fmt.Fprintf(os.Stderr, "Validation failed: %v\n", err)
 			os.Exit(1)
+		}
+
+		if scenarioName == "" {
+			scenarioName = "default"
+		}
+
+		if dryRun {
+			fmt.Println("DRY RUN MODE - would execute:")
+			fmt.Printf("  Config file:  %s\n", file)
+			fmt.Printf("  Scenario:     %s\n", scenarioName)
+			fmt.Printf("  Listen on:    %s\n", listen)
+			fmt.Printf("  Proxy to:     %s\n", target)
+			fmt.Printf("  Rules loaded: %d\n", len(cfg.Rules))
+			enabledCount := 0
+			for _, rule := range cfg.Rules {
+				if rule.Enabled {
+					enabledCount++
+				}
+			}
+			fmt.Printf("  Rules enabled: %d\n", enabledCount)
+			fmt.Println()
+			fmt.Print(config.Summary(cfg))
+			if len(warnings) > 0 {
+				fmt.Println()
+				fmt.Println("Warnings:")
+				for _, warning := range warnings {
+					fmt.Printf("  - %s\n", warning)
+				}
+			}
+			return
 		}
 
 		collector := metrics.Global()
@@ -119,9 +152,6 @@ var startCmd = &cobra.Command{
 			ConfigFile: file,
 			Version:    cfg.Version,
 			StartedAt:  time.Now(),
-		}
-		if scenarioName == "" {
-			scenarioInfo.Name = "default"
 		}
 		collector.SetScenarioInfo(scenarioInfo)
 
@@ -334,6 +364,7 @@ func init() {
 	startCmd.Flags().StringP("target", "t", "", "Target URL to proxy to (required)")
 	startCmd.Flags().StringP("listen", "l", ":8080", "Address to listen on")
 	startCmd.Flags().Bool("background", false, "Run scenario in background")
+	startCmd.Flags().Bool("dry-run", false, "Show what would be executed without starting")
 	startCmd.MarkFlagRequired("file")
 	startCmd.MarkFlagRequired("target")
 

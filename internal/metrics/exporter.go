@@ -76,8 +76,13 @@ func (s *Snapshot) FormatTable() string {
 				dropped = d
 			}
 
-			sb.WriteString(fmt.Sprintf("  %-25s matched=%d  injected=%d  dropped=%d\n",
-				rule, matched, injected, dropped))
+			lastTrigger := "never"
+			if t, ok := s.LastTriggerTime[rule]; ok {
+				lastTrigger = formatTimeAgo(t)
+			}
+
+			sb.WriteString(fmt.Sprintf("  %-25s matched=%d  injected=%d  dropped=%d  last=%s\n",
+				rule, matched, injected, dropped, lastTrigger))
 		}
 		sb.WriteString("\n")
 	}
@@ -161,12 +166,17 @@ func (s *Snapshot) toOutputData() map[string]interface{} {
 		"matched":   s.TotalMatches(),
 	}
 
-	byRule := make(map[string]map[string]int64)
+	byRule := make(map[string]map[string]interface{})
 	for rule, matched := range s.RulesMatchedTotal {
-		byRule[rule] = map[string]int64{
-			"matched":  matched,
-			"injected": 0,
-			"dropped":  0,
+		lastTrigger := interface{}(nil)
+		if t, ok := s.LastTriggerTime[rule]; ok {
+			lastTrigger = t.Format(time.RFC3339)
+		}
+		byRule[rule] = map[string]interface{}{
+			"matched":      matched,
+			"injected":     int64(0),
+			"dropped":      int64(0),
+			"last_trigger": lastTrigger,
 		}
 	}
 
@@ -175,15 +185,22 @@ func (s *Snapshot) toOutputData() map[string]interface{} {
 		if len(parts) == 2 {
 			rule := parts[0]
 			if _, ok := byRule[rule]; !ok {
-				byRule[rule] = make(map[string]int64)
+				byRule[rule] = make(map[string]interface{})
+				byRule[rule]["matched"] = int64(0)
+				byRule[rule]["dropped"] = int64(0)
+				byRule[rule]["injected"] = int64(0)
+				byRule[rule]["last_trigger"] = interface{}(nil)
 			}
-			byRule[rule]["injected"] += count
+			byRule[rule]["injected"] = byRule[rule]["injected"].(int64) + count
 		}
 	}
 
 	for rule, count := range s.InjectionsDroppedTotal {
 		if _, ok := byRule[rule]; !ok {
-			byRule[rule] = make(map[string]int64)
+			byRule[rule] = make(map[string]interface{})
+			byRule[rule]["matched"] = int64(0)
+			byRule[rule]["injected"] = int64(0)
+			byRule[rule]["last_trigger"] = interface{}(nil)
 		}
 		byRule[rule]["dropped"] = count
 	}
@@ -257,4 +274,22 @@ func round(val float64, precision int) float64 {
 		ratio *= 10
 	}
 	return float64(int64(val*ratio+0.5)) / ratio
+}
+
+func formatTimeAgo(t time.Time) string {
+	d := time.Since(t)
+	if d < time.Second {
+		return "just now"
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%ds ago", int64(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm ago", int64(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh ago", int64(d.Hours()))
+	}
+	days := int64(d.Hours() / 24)
+	return fmt.Sprintf("%dd ago", days)
 }
