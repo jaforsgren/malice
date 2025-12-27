@@ -32,8 +32,27 @@ func (s *Snapshot) Format(format OutputFormat) (string, error) {
 }
 
 func (s *Snapshot) FormatTable() string {
-	var sb strings.Builder
+	sections := []string{
+		s.formatHeader(),
+		s.formatRequestsSection(),
+		s.formatRulesSection(),
+		s.formatInjectionsSection(),
+		s.formatByRuleSection(),
+		s.formatByActionSection(),
+		s.formatErrorsSection(),
+	}
 
+	var sb strings.Builder
+	for _, section := range sections {
+		if section != "" {
+			sb.WriteString(section)
+		}
+	}
+	return sb.String()
+}
+
+func (s *Snapshot) formatHeader() string {
+	var sb strings.Builder
 	sb.WriteString("MALICE STATUS\n\n")
 
 	if s.ScenarioInfo != nil {
@@ -44,49 +63,101 @@ func (s *Snapshot) FormatTable() string {
 		sb.WriteString("No active scenario\n\n")
 	}
 
+	return sb.String()
+}
+
+func (s *Snapshot) formatRequestsSection() string {
+	var sb strings.Builder
 	sb.WriteString("REQUESTS\n")
 	sb.WriteString(fmt.Sprintf("  Total:      %d\n", s.TotalRequests()))
 	sb.WriteString(fmt.Sprintf("  Current:    %d\n\n", s.RequestsCurrent))
+	return sb.String()
+}
 
+func (s *Snapshot) formatRulesSection() string {
+	var sb strings.Builder
 	sb.WriteString("RULES\n")
 	sb.WriteString(fmt.Sprintf("  Loaded:     %d\n", s.RulesLoaded))
 	sb.WriteString(fmt.Sprintf("  Enabled:    %d\n", s.RulesEnabled))
 	sb.WriteString(fmt.Sprintf("  Matched:    %d (%.1f%%)\n\n", s.TotalMatches(), s.MatchRate()*100))
+	return sb.String()
+}
 
+func (s *Snapshot) formatInjectionsSection() string {
+	var sb strings.Builder
 	sb.WriteString("INJECTIONS\n")
 	sb.WriteString(fmt.Sprintf("  Total:      %d (%.1f%% of requests)\n", s.TotalInjections(), s.InjectionRate()*100))
 	sb.WriteString(fmt.Sprintf("  Dropped:    %d (%.1f%% of matches)\n", s.TotalDropped(), s.DropRate()*100))
 	sb.WriteString(fmt.Sprintf("  Active:     %d\n\n", s.TotalActiveInjections()))
+	return sb.String()
+}
 
-	if len(s.RulesMatchedTotal) > 0 {
-		sb.WriteString("BY RULE\n")
-		rules := sortedKeys(s.RulesMatchedTotal)
-		for _, rule := range rules {
-			matched := s.RulesMatchedTotal[rule]
-			injected := int64(0)
-			dropped := int64(0)
-
-			for label, count := range s.InjectionsTotal {
-				if strings.HasPrefix(label, rule+":") {
-					injected += count
-				}
-			}
-
-			if d, ok := s.InjectionsDroppedTotal[rule]; ok {
-				dropped = d
-			}
-
-			lastTrigger := "never"
-			if t, ok := s.LastTriggerTime[rule]; ok {
-				lastTrigger = formatTimeAgo(t)
-			}
-
-			sb.WriteString(fmt.Sprintf("  %-25s matched=%d  injected=%d  dropped=%d  last=%s\n",
-				rule, matched, injected, dropped, lastTrigger))
-		}
-		sb.WriteString("\n")
+func (s *Snapshot) formatByRuleSection() string {
+	if len(s.RulesMatchedTotal) == 0 {
+		return ""
 	}
 
+	var sb strings.Builder
+	sb.WriteString("BY RULE\n")
+
+	rules := sortedKeys(s.RulesMatchedTotal)
+	for _, rule := range rules {
+		matched := s.RulesMatchedTotal[rule]
+		injected := s.calculateInjectedForRule(rule)
+		dropped := s.InjectionsDroppedTotal[rule]
+		lastTrigger := s.formatLastTrigger(rule)
+
+		sb.WriteString(fmt.Sprintf("  %-25s matched=%d  injected=%d  dropped=%d  last=%s\n",
+			rule, matched, injected, dropped, lastTrigger))
+	}
+	sb.WriteString("\n")
+
+	return sb.String()
+}
+
+func (s *Snapshot) calculateInjectedForRule(rule string) int64 {
+	injected := int64(0)
+	for label, count := range s.InjectionsTotal {
+		if strings.HasPrefix(label, rule+":") {
+			injected += count
+		}
+	}
+	return injected
+}
+
+func (s *Snapshot) formatLastTrigger(rule string) string {
+	if t, ok := s.LastTriggerTime[rule]; ok {
+		return formatTimeAgo(t)
+	}
+	return "never"
+}
+
+func (s *Snapshot) formatByActionSection() string {
+	actionTypes := s.aggregateActionTypes()
+	if len(actionTypes) == 0 {
+		return ""
+	}
+
+	var sb strings.Builder
+	sb.WriteString("BY ACTION TYPE\n")
+
+	actions := sortedKeys(actionTypes)
+	totalInj := s.TotalInjections()
+
+	for _, action := range actions {
+		count := actionTypes[action]
+		percent := float64(0)
+		if totalInj > 0 {
+			percent = float64(count) / float64(totalInj) * 100
+		}
+		sb.WriteString(fmt.Sprintf("  %-10s %d (%.1f%%)\n", action, count, percent))
+	}
+	sb.WriteString("\n")
+
+	return sb.String()
+}
+
+func (s *Snapshot) aggregateActionTypes() map[string]int64 {
 	actionTypes := make(map[string]int64)
 	for label, count := range s.InjectionsTotal {
 		parts := strings.Split(label, ":")
@@ -94,30 +165,22 @@ func (s *Snapshot) FormatTable() string {
 			actionTypes[parts[1]] += count
 		}
 	}
+	return actionTypes
+}
 
-	if len(actionTypes) > 0 {
-		sb.WriteString("BY ACTION TYPE\n")
-		actions := sortedKeys(actionTypes)
-		totalInj := s.TotalInjections()
-		for _, action := range actions {
-			count := actionTypes[action]
-			percent := float64(0)
-			if totalInj > 0 {
-				percent = float64(count) / float64(totalInj) * 100
-			}
-			sb.WriteString(fmt.Sprintf("  %-10s %d (%.1f%%)\n", action, count, percent))
-		}
-		sb.WriteString("\n")
+func (s *Snapshot) formatErrorsSection() string {
+	if s.TotalErrors() == 0 {
+		return ""
 	}
 
-	if s.TotalErrors() > 0 {
-		sb.WriteString("ERRORS\n")
-		sb.WriteString(fmt.Sprintf("  Total: %d\n", s.TotalErrors()))
-		for label, count := range s.ErrorsTotal {
-			sb.WriteString(fmt.Sprintf("    %s: %d\n", label, count))
-		}
-		sb.WriteString("\n")
+	var sb strings.Builder
+	sb.WriteString("ERRORS\n")
+	sb.WriteString(fmt.Sprintf("  Total: %d\n", s.TotalErrors()))
+
+	for label, count := range s.ErrorsTotal {
+		sb.WriteString(fmt.Sprintf("    %s: %d\n", label, count))
 	}
+	sb.WriteString("\n")
 
 	return sb.String()
 }
