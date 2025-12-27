@@ -381,20 +381,8 @@ func (p *Proxy) handleThrottle(w http.ResponseWriter, r *http.Request, result *r
 		Int64("bytes_per_second", result.ThrottleRate).
 		Msg("THROTTLE: slowing response")
 
-	// Clone request to forward to backend
-	req := r.Clone(r.Context())
-	req.URL.Scheme = p.target.Scheme
-	req.URL.Host = p.target.Host
-	req.Host = p.target.Host
-	req.RequestURI = ""
-
-	// Create HTTP client with timeout to prevent hanging forever
-	client := &http.Client{
-		Timeout: BackendRequestTimeout,
-	}
-
 	// Forward request to backend
-	resp, err := client.Do(req)
+	resp, err := p.forwardRequestToBackend(r)
 	if err != nil {
 		reqLogger.Error().Err(err).Msg("failed to proxy request for throttling")
 		p.collector.RecordInternalError("proxy", "throttle_backend_failed")
@@ -407,17 +395,8 @@ func (p *Proxy) handleThrottle(w http.ResponseWriter, r *http.Request, result *r
 	// LIMIT RESPONSE BODY SIZE to prevent memory exhaustion
 	limitedBody := io.LimitReader(resp.Body, MaxResponseBodySize)
 
-	// Copy backend response headers
-	for key, values := range resp.Header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-
-	// Add chaos headers
-	w.Header().Set("X-Malice-Proxy", "active")
-	w.Header().Set("X-Malice-Request-ID", requestID)
-	w.Header().Set("X-Malice-Version", "phase3-hardened")
+	// Copy headers from backend and add malice headers
+	p.copyBackendHeaders(resp, w, requestID)
 
 	// Add throttle-specific headers
 	w.Header().Set("X-Malice-Throttle-Rate", fmt.Sprintf("%d", result.ThrottleRate))
@@ -449,20 +428,8 @@ func (p *Proxy) handleCorrupt(w http.ResponseWriter, r *http.Request, result *ru
 		Float64("rate", result.CorruptRate).
 		Msg("CORRUPT: mutating response bytes")
 
-	// Clone request to forward to backend
-	req := r.Clone(r.Context())
-	req.URL.Scheme = p.target.Scheme
-	req.URL.Host = p.target.Host
-	req.Host = p.target.Host
-	req.RequestURI = ""
-
-	// Create HTTP client with timeout
-	client := &http.Client{
-		Timeout: BackendRequestTimeout,
-	}
-
 	// Forward request to backend
-	resp, err := client.Do(req)
+	resp, err := p.forwardRequestToBackend(r)
 	if err != nil {
 		reqLogger.Error().Err(err).Msg("failed to proxy request for corruption")
 		p.collector.RecordInternalError("proxy", "corrupt_backend_failed")
@@ -486,17 +453,8 @@ func (p *Proxy) handleCorrupt(w http.ResponseWriter, r *http.Request, result *ru
 		return
 	}
 
-	// Copy backend response headers
-	for key, values := range resp.Header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-
-	// Add chaos headers
-	w.Header().Set("X-Malice-Proxy", "active")
-	w.Header().Set("X-Malice-Request-ID", requestID)
-	w.Header().Set("X-Malice-Version", "phase3-hardened")
+	// Copy headers from backend and add malice headers
+	p.copyBackendHeaders(resp, w, requestID)
 
 	// Add corruption-specific headers that SCREAM what we did
 	w.Header().Set("X-Malice-Corrupt-Mode", result.CorruptMode)
@@ -649,4 +607,38 @@ func headersSent(w http.ResponseWriter) bool {
 	// we can't reliably determine if headers were sent
 	// Return false (headers not sent) as the conservative default
 	return false
+}
+
+// forwardRequestToBackend prepares and forwards a request to the backend.
+// Returns the response or an error if the request fails.
+func (p *Proxy) forwardRequestToBackend(r *http.Request) (*http.Response, error) {
+	// Clone request to forward to backend
+	req := r.Clone(r.Context())
+	req.URL.Scheme = p.target.Scheme
+	req.URL.Host = p.target.Host
+	req.Host = p.target.Host
+	req.RequestURI = ""
+
+	// Create HTTP client with timeout
+	client := &http.Client{
+		Timeout: BackendRequestTimeout,
+	}
+
+	// Forward request to backend
+	return client.Do(req)
+}
+
+// copyBackendHeaders copies response headers from backend and adds malice headers.
+func (p *Proxy) copyBackendHeaders(resp *http.Response, w http.ResponseWriter, requestID string) {
+	// Copy backend response headers
+	for key, values := range resp.Header {
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+
+	// Add common malice headers
+	w.Header().Set("X-Malice-Proxy", "active")
+	w.Header().Set("X-Malice-Request-ID", requestID)
+	w.Header().Set("X-Malice-Version", "phase3-hardened")
 }
