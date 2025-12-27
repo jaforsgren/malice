@@ -23,6 +23,25 @@ var logger = log.With(log.ComponentProxy)
 const (
 	MaxRequestBodySize  = 100 * 1024 * 1024  // 100MB max request body
 	MaxResponseBodySize = 100 * 1024 * 1024  // 100MB max response body
+
+	// Transport timeouts
+	DialTimeout              = 10 * time.Second
+	KeepAliveTimeout         = 30 * time.Second
+	TLSHandshakeTimeout      = 10 * time.Second
+	ResponseHeaderTimeout    = 30 * time.Second
+	ExpectContinueTimeout    = 1 * time.Second
+	IdleConnTimeout          = 90 * time.Second
+	BackendRequestTimeout    = 30 * time.Second
+
+	// Server timeouts
+	ServerReadTimeout  = 60 * time.Second
+	ServerWriteTimeout = 120 * time.Second
+	ServerIdleTimeout  = 120 * time.Second
+	ServerShutdownTimeout = 5 * time.Second
+	ServerStartupDelay = 100 * time.Millisecond
+
+	// Abort timing delays
+	AbortSleepDuration = 10 * time.Millisecond
 )
 
 // Proxy intercepts HTTP requests and injects failures based on configured rules.
@@ -63,13 +82,13 @@ func New(cfg *Config, collector *metrics.Collector) (*Proxy, error) {
 	// This prevents hanging when backend is slow or unresponsive
 	reverseProxy.Transport = &http.Transport{
 		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second, // Max time to establish connection
-			KeepAlive: 30 * time.Second,
+			Timeout:   DialTimeout,
+			KeepAlive: KeepAliveTimeout,
 		}).DialContext,
-		TLSHandshakeTimeout:   10 * time.Second, // Max time for TLS handshake
-		ResponseHeaderTimeout: 30 * time.Second, // Max time to read response headers
-		ExpectContinueTimeout: 1 * time.Second,
-		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   TLSHandshakeTimeout,
+		ResponseHeaderTimeout: ResponseHeaderTimeout,
+		ExpectContinueTimeout: ExpectContinueTimeout,
+		IdleConnTimeout:       IdleConnTimeout,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   10,
 	}
@@ -90,9 +109,9 @@ func New(cfg *Config, collector *metrics.Collector) (*Proxy, error) {
 	p.server = &http.Server{
 		Addr:         cfg.ListenAddr,
 		Handler:      p,
-		ReadTimeout:  60 * time.Second,  // Max time to read request (including body)
-		WriteTimeout: 120 * time.Second, // Max time to write response
-		IdleTimeout:  120 * time.Second, // Max time for keep-alive connections
+		ReadTimeout:  ServerReadTimeout,
+		WriteTimeout: ServerWriteTimeout,
+		IdleTimeout:  ServerIdleTimeout,
 	}
 
 	collector.RulesLoaded.Set(int64(len(cfg.Rules.Rules)))
@@ -293,7 +312,7 @@ func (p *Proxy) handleAbort(w http.ResponseWriter, result *runner.ActionResult, 
 			f.Flush()
 		}
 		// Give client time to receive headers before we kill connection
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(AbortSleepDuration)
 
 		if hj, ok := w.(http.Hijacker); ok {
 			conn, _, err := hj.Hijack()
@@ -371,7 +390,7 @@ func (p *Proxy) handleThrottle(w http.ResponseWriter, r *http.Request, result *r
 
 	// Create HTTP client with timeout to prevent hanging forever
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: BackendRequestTimeout,
 	}
 
 	// Forward request to backend
@@ -439,7 +458,7 @@ func (p *Proxy) handleCorrupt(w http.ResponseWriter, r *http.Request, result *ru
 
 	// Create HTTP client with timeout
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: BackendRequestTimeout,
 	}
 
 	// Forward request to backend
@@ -540,7 +559,7 @@ func (p *Proxy) Start(ctx context.Context) error {
 	select {
 	case err := <-errChan:
 		return fmt.Errorf("failed to start server: %w", err)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(ServerStartupDelay):
 		logger.Info().Msg("proxy server started successfully")
 		return nil
 	}
@@ -552,7 +571,7 @@ func (p *Proxy) Start(ctx context.Context) error {
 func (p *Proxy) Stop(ctx context.Context) error {
 	logger.Info().Msg("stopping proxy server")
 
-	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(ctx, ServerShutdownTimeout)
 	defer cancel()
 
 	if err := p.server.Shutdown(shutdownCtx); err != nil {

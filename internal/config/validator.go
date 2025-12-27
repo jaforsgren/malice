@@ -6,7 +6,21 @@ import (
 	"time"
 )
 
-const SupportedVersion = "v1"
+const (
+	SupportedVersion = "v1"
+
+	// HTTP status code validation ranges
+	MinHTTPStatusCode = 100
+	MaxHTTPStatusCode = 599
+
+	// Exit code validation ranges
+	MinExitCode = 1
+	MaxExitCode = 255
+
+	// Probability thresholds for warnings
+	HighProbabilityThreshold   = 0.8
+	MediumProbabilityThreshold = 0.5
+)
 
 var validHTTPMethods = map[string]bool{
 	"GET":     true,
@@ -276,8 +290,8 @@ func validateErrorAction(a *Action) error {
 		return fmt.Errorf("error action requires 'status_code'")
 	}
 
-	if a.StatusCode < 100 || a.StatusCode > 599 {
-		return fmt.Errorf("status_code must be between 100 and 599, got %d", a.StatusCode)
+	if a.StatusCode < MinHTTPStatusCode || a.StatusCode > MaxHTTPStatusCode {
+		return fmt.Errorf("status_code must be between %d and %d, got %d", MinHTTPStatusCode, MaxHTTPStatusCode, a.StatusCode)
 	}
 
 	return nil
@@ -325,8 +339,8 @@ func validateCorruptAction(a *Action) error {
 }
 
 func validateKillAction(a *Action) error {
-	if a.ExitCode != 0 && (a.ExitCode < 1 || a.ExitCode > 255) {
-		return fmt.Errorf("exit_code must be between 1 and 255, got %d", a.ExitCode)
+	if a.ExitCode != 0 && (a.ExitCode < MinExitCode || a.ExitCode > MaxExitCode) {
+		return fmt.Errorf("exit_code must be between %d and %d, got %d", MinExitCode, MaxExitCode, a.ExitCode)
 	}
 
 	if a.GracePeriod != "" {
@@ -375,17 +389,17 @@ func ValidateWithWarnings(cfg *Config) ([]string, error) {
 	var warnings []string
 
 	for _, rule := range cfg.Rules {
-		if rule.Probability > 0.8 {
+		if rule.Probability > HighProbabilityThreshold {
 			warnings = append(warnings, fmt.Sprintf(
-				"Rule %q has high probability %.2f (>80%%) - this will inject failures frequently",
-				rule.Name, rule.Probability,
+				"Rule %q has high probability %.2f (>%.0f%%) - this will inject failures frequently",
+				rule.Name, rule.Probability, HighProbabilityThreshold*100,
 			))
 		}
 
-		if rule.Probability > 0.5 && rule.Probability <= 0.8 {
+		if rule.Probability > MediumProbabilityThreshold && rule.Probability <= HighProbabilityThreshold {
 			warnings = append(warnings, fmt.Sprintf(
-				"Rule %q has probability %.2f (>50%%) - consider if this is intentional",
-				rule.Name, rule.Probability,
+				"Rule %q has probability %.2f (>%.0f%%) - consider if this is intentional",
+				rule.Name, rule.Probability, MediumProbabilityThreshold*100,
 			))
 		}
 

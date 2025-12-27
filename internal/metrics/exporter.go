@@ -118,7 +118,7 @@ func (s *Snapshot) formatByRuleSection() string {
 func (s *Snapshot) calculateInjectedForRule(rule string) int64 {
 	injected := int64(0)
 	for label, count := range s.InjectionsTotal {
-		if strings.HasPrefix(label, rule+":") {
+		if strings.HasPrefix(label, rule+LabelSeparator) {
 			injected += count
 		}
 	}
@@ -160,7 +160,7 @@ func (s *Snapshot) formatByActionSection() string {
 func (s *Snapshot) aggregateActionTypes() map[string]int64 {
 	actionTypes := make(map[string]int64)
 	for label, count := range s.InjectionsTotal {
-		parts := strings.Split(label, ":")
+		parts := strings.Split(label, LabelSeparator)
 		if len(parts) == 2 {
 			actionTypes[parts[1]] += count
 		}
@@ -244,7 +244,7 @@ func (s *Snapshot) toOutputData() map[string]interface{} {
 	}
 
 	for label, count := range s.InjectionsTotal {
-		parts := strings.Split(label, ":")
+		parts := strings.Split(label, LabelSeparator)
 		if len(parts) == 2 {
 			rule := parts[0]
 			if _, ok := byRule[rule]; !ok {
@@ -270,7 +270,7 @@ func (s *Snapshot) toOutputData() map[string]interface{} {
 
 	actionTypes := make(map[string]int64)
 	for label, count := range s.InjectionsTotal {
-		parts := strings.Split(label, ":")
+		parts := strings.Split(label, LabelSeparator)
 		if len(parts) == 2 {
 			actionTypes[parts[1]] += count
 		}
@@ -287,7 +287,7 @@ func (s *Snapshot) toOutputData() map[string]interface{} {
 	if s.TotalErrors() > 0 {
 		byComponent := make(map[string]int64)
 		for label, count := range s.ErrorsTotal {
-			parts := strings.Split(label, ":")
+			parts := strings.Split(label, LabelSeparator)
 			if len(parts) >= 1 {
 				byComponent[parts[0]] += count
 			}

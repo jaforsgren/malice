@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+const (
+	// LabelSeparator is used to separate label components in metric labels
+	LabelSeparator = ":"
+)
+
 // Collector aggregates metrics for failure injection events.
 // All methods are safe for concurrent use.
 type Collector struct {
@@ -69,7 +74,7 @@ func (c *Collector) RecordRuleMatch(ruleName string) {
 }
 
 func (c *Collector) RecordInjection(ruleName, actionType string) {
-	label := ruleName + ":" + actionType
+	label := ruleName + LabelSeparator + actionType
 	c.InjectionsTotal.Inc(label)
 	c.InjectionsActive.Inc(actionType)
 
@@ -105,7 +110,7 @@ func (c *Collector) RecordThrottle(ruleName string, bytes int64) {
 }
 
 func (c *Collector) RecordInternalError(component, errorType string) {
-	label := component + ":" + errorType
+	label := component + LabelSeparator + errorType
 	c.ErrorsTotal.Inc(label)
 }
 
