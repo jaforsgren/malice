@@ -40,7 +40,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "version field is required",
+			errMsg:  "version field required",
 		},
 		{
 			name: "wrong version",
@@ -60,7 +60,7 @@ func TestValidate(t *testing.T) {
 				Rules:   []Rule{},
 			},
 			wantErr: true,
-			errMsg:  "at least one rule is required",
+			errMsg:  "at least one rule required",
 		},
 		{
 			name: "invalid probability negative",
@@ -179,7 +179,7 @@ func TestValidateRule(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "rule name is required",
+			errMsg:  "rule name required",
 		},
 		{
 			name: "empty matcher",
@@ -193,7 +193,7 @@ func TestValidateRule(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "at least one matcher field is required",
+			errMsg:  "at least one matcher field required",
 		},
 	}
 

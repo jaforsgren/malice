@@ -97,7 +97,7 @@ func Validate(cfg *Config) error {
 
 func validateVersion(cfg *Config) error {
 	if cfg.Version == "" {
-		return fmt.Errorf("version field is required")
+		return fmt.Errorf("version field required")
 	}
 
 	if cfg.Version != SupportedVersion {
@@ -117,7 +117,7 @@ func validateDefaults(cfg *Config) error {
 
 func validateRules(cfg *Config) error {
 	if len(cfg.Rules) == 0 {
-		return fmt.Errorf("at least one rule is required")
+		return fmt.Errorf("at least one rule required")
 	}
 
 	ruleNames := make(map[string]bool)
@@ -140,7 +140,7 @@ func validateRules(cfg *Config) error {
 
 func validateRule(rule *Rule, index int) error {
 	if rule.Name == "" {
-		return fmt.Errorf("rule name is required")
+		return fmt.Errorf("rule name required")
 	}
 
 	if rule.Probability < 0 || rule.Probability > 1 {
@@ -166,7 +166,7 @@ func validateMatcher(m *Matcher) error {
 		m.Body != nil
 
 	if !hasAnyMatcher {
-		return fmt.Errorf("at least one matcher field is required (methods, paths, headers, query_params, or body)")
+		return fmt.Errorf("at least one matcher field required (methods, paths, headers, query_params, or body)")
 	}
 
 	for _, method := range m.Methods {
@@ -192,11 +192,11 @@ func validateMatcher(m *Matcher) error {
 
 func validateBodyMatcher(bm *BodyMatcher) error {
 	if bm.JSONPath == "" {
-		return fmt.Errorf("json_path is required")
+		return fmt.Errorf("json_path required")
 	}
 
 	if bm.Operator == "" {
-		return fmt.Errorf("operator is required")
+		return fmt.Errorf("operator required")
 	}
 
 	if !validBodyOperators[bm.Operator] {
@@ -204,7 +204,7 @@ func validateBodyMatcher(bm *BodyMatcher) error {
 	}
 
 	if bm.Value == nil {
-		return fmt.Errorf("value is required")
+		return fmt.Errorf("value required")
 	}
 
 	return nil
@@ -212,7 +212,7 @@ func validateBodyMatcher(bm *BodyMatcher) error {
 
 func validateAction(a *Action) error {
 	if a.Type == "" {
-		return fmt.Errorf("action type is required")
+		return fmt.Errorf("action type required")
 	}
 
 	if !validActionTypes[a.Type] {
@@ -263,7 +263,7 @@ func validateDelayAction(a *Action) error {
 
 	if hasRange {
 		if a.DurationMin == "" || a.DurationMax == "" {
-			return fmt.Errorf("both 'duration_min' and 'duration_max' are required for range")
+			return fmt.Errorf("both duration_min and duration_max required for range")
 		}
 
 		if err := validateDuration("duration_min", a.DurationMin); err != nil {
