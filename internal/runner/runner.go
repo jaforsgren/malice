@@ -16,11 +16,15 @@ import (
 
 var logger = log.With(log.ComponentRunner)
 
+// Runner executes failure injection actions with metrics collection.
+// It handles various action types including delays, errors, throttling, and corruption.
 type Runner struct {
 	collector *metrics.Collector
 	rng       *rand.Rand
 }
 
+// New creates a Runner with the given metrics collector.
+// The runner uses a random source for probabilistic actions.
 func New(collector *metrics.Collector) *Runner {
 	return &Runner{
 		collector: collector,
@@ -28,6 +32,9 @@ func New(collector *metrics.Collector) *Runner {
 	}
 }
 
+// Execute runs a failure injection action.
+// Returns an error if the action execution fails.
+// Context can be used for cancellation and timeouts.
 func (r *Runner) Execute(ctx context.Context, action *config.Action, ruleName string) error {
 	logger.Debug().
 		Str("rule", ruleName).
@@ -58,6 +65,8 @@ func (r *Runner) Execute(ctx context.Context, action *config.Action, ruleName st
 	}
 }
 
+// ActionResult contains the outcome of an HTTP-specific action execution.
+// It carries information about errors, aborts, throttling, and corruption.
 type ActionResult struct {
 	StatusCode    int
 	Body          []byte
@@ -70,6 +79,9 @@ type ActionResult struct {
 	CorruptRate   float64
 }
 
+// ExecuteHTTP runs HTTP-specific failure injections.
+// Returns an ActionResult describing what should be done with the HTTP response.
+// The ResponseWriter may be used to write headers or error responses.
 func (r *Runner) ExecuteHTTP(ctx context.Context, action *config.Action, ruleName string, w http.ResponseWriter) *ActionResult {
 	result := &ActionResult{
 		Headers: make(http.Header),
@@ -327,12 +339,16 @@ func (r *Runner) executeRandomHTTP(ctx context.Context, action *config.Action, r
 	*result = *chosenResult
 }
 
+// ThrottledReader wraps an io.Reader to limit read throughput.
+// It enforces a maximum bytes-per-second rate for bandwidth throttling.
 type ThrottledReader struct {
 	reader   io.Reader
 	rate     int64
 	lastRead time.Time
 }
 
+// NewThrottledReader creates a reader that limits throughput to bytesPerSecond.
+// If bytesPerSecond is 0 or negative, no throttling is applied.
 func NewThrottledReader(r io.Reader, bytesPerSecond int64) *ThrottledReader {
 	return &ThrottledReader{
 		reader:   r,
@@ -341,6 +357,8 @@ func NewThrottledReader(r io.Reader, bytesPerSecond int64) *ThrottledReader {
 	}
 }
 
+// Read implements io.Reader with rate limiting.
+// It delays reads to maintain the configured bytes-per-second rate.
 func (tr *ThrottledReader) Read(p []byte) (int, error) {
 	if tr.rate <= 0 {
 		return tr.reader.Read(p)

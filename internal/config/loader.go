@@ -11,6 +11,9 @@ import (
 
 var logger = log.With(log.ComponentConfig)
 
+// Load reads and parses a YAML configuration file from the given path.
+// It applies default values to rules and returns a validated Config.
+// Returns an error if the file cannot be read or parsed.
 func Load(path string) (*Config, error) {
 	logger.Debug().
 		Str("config_file", path).

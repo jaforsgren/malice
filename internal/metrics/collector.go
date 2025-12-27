@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+// Collector aggregates metrics for failure injection events.
+// All methods are safe for concurrent use.
 type Collector struct {
 	RequestsTotal          *LabeledCounter
 	RequestsCurrent        *Gauge
@@ -27,6 +29,7 @@ type Collector struct {
 	mu                     sync.RWMutex
 }
 
+// New creates a Collector with all counters and gauges initialized.
 func New() *Collector {
 	return &Collector{
 		RequestsTotal:          NewLabeledCounter(),
@@ -170,6 +173,8 @@ func (c *Collector) GetSnapshot() *Snapshot {
 	}
 }
 
+// Snapshot is a point-in-time view of all metrics.
+// It provides thread-safe read access to metrics data.
 type Snapshot struct {
 	RequestsTotal          map[string]int64
 	RequestsCurrent        int64

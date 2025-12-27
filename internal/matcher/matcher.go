@@ -10,12 +10,16 @@ import (
 
 var logger = log.With(log.ComponentMatcher)
 
+// Matcher evaluates HTTP requests against configured rules.
+// It uses probabilistic matching to determine if a rule should trigger.
 type Matcher struct {
 	rules  []config.Rule
 	rng    *rand.Rand
 	source rand.Source
 }
 
+// New creates a Matcher with a random seed for probability calculations.
+// The random seed is based on the current time.
 func New(rules []config.Rule) *Matcher {
 	source := rand.NewSource(time.Now().UnixNano())
 	return &Matcher{
@@ -25,6 +29,8 @@ func New(rules []config.Rule) *Matcher {
 	}
 }
 
+// NewWithSeed creates a Matcher with a deterministic seed for testing.
+// Useful for reproducible probability calculations in tests.
 func NewWithSeed(rules []config.Rule, seed int64) *Matcher {
 	source := rand.NewSource(seed)
 	return &Matcher{
@@ -34,6 +40,9 @@ func NewWithSeed(rules []config.Rule, seed int64) *Matcher {
 	}
 }
 
+// Match evaluates the request against all enabled rules.
+// Returns the first matching rule along with the matched action.
+// Returns nil if no rules match.
 func (m *Matcher) Match(req *Request) *MatchResult {
 	reqLogger := logger
 	if req.ID != "" {
@@ -154,6 +163,7 @@ func (m *Matcher) matchRule(rule *config.Rule, req *Request) bool {
 	return true
 }
 
+// EnabledRulesCount returns the number of enabled rules in the matcher.
 func (m *Matcher) EnabledRulesCount() int {
 	count := 0
 	for _, rule := range m.rules {

@@ -134,9 +134,9 @@ func TestMatchPathPattern(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := matchPathPattern(tt.pattern, tt.path)
+			got := matchPattern(tt.pattern, tt.path)
 			if got != tt.wantMatch {
-				t.Errorf("matchPathPattern(%q, %q) = %v, want %v", tt.pattern, tt.path, got, tt.wantMatch)
+				t.Errorf("matchPattern(%q, %q) = %v, want %v", tt.pattern, tt.path, got, tt.wantMatch)
 			}
 		})
 	}

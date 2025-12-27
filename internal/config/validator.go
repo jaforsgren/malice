@@ -55,6 +55,16 @@ var validBodyOperators = map[string]bool{
 	"contains": true,
 }
 
+func validateDuration(fieldName, value string) error {
+	if _, err := time.ParseDuration(value); err != nil {
+		return fmt.Errorf("invalid %s %q: %w", fieldName, value, err)
+	}
+	return nil
+}
+
+// Validate performs comprehensive validation of a Config.
+// It checks version compatibility, default values, and all rule configurations.
+// Returns an error if any validation fails.
 func Validate(cfg *Config) error {
 	if err := validateVersion(cfg); err != nil {
 		return err
@@ -232,8 +242,8 @@ func validateDelayAction(a *Action) error {
 	}
 
 	if hasDuration {
-		if _, err := time.ParseDuration(a.Duration); err != nil {
-			return fmt.Errorf("invalid duration %q: %w", a.Duration, err)
+		if err := validateDuration("duration", a.Duration); err != nil {
+			return err
 		}
 	}
 
@@ -242,15 +252,16 @@ func validateDelayAction(a *Action) error {
 			return fmt.Errorf("both 'duration_min' and 'duration_max' are required for range")
 		}
 
-		min, err := time.ParseDuration(a.DurationMin)
-		if err != nil {
-			return fmt.Errorf("invalid duration_min %q: %w", a.DurationMin, err)
+		if err := validateDuration("duration_min", a.DurationMin); err != nil {
+			return err
 		}
 
-		max, err := time.ParseDuration(a.DurationMax)
-		if err != nil {
-			return fmt.Errorf("invalid duration_max %q: %w", a.DurationMax, err)
+		if err := validateDuration("duration_max", a.DurationMax); err != nil {
+			return err
 		}
+
+		min, _ := time.ParseDuration(a.DurationMin)
+		max, _ := time.ParseDuration(a.DurationMax)
 
 		if min >= max {
 			return fmt.Errorf("duration_min must be less than duration_max")
@@ -319,8 +330,8 @@ func validateKillAction(a *Action) error {
 	}
 
 	if a.GracePeriod != "" {
-		if _, err := time.ParseDuration(a.GracePeriod); err != nil {
-			return fmt.Errorf("invalid grace_period %q: %w", a.GracePeriod, err)
+		if err := validateDuration("grace_period", a.GracePeriod); err != nil {
+			return err
 		}
 	}
 
@@ -332,8 +343,8 @@ func validateTimeoutAction(a *Action) error {
 		return fmt.Errorf("timeout action requires 'duration'")
 	}
 
-	if _, err := time.ParseDuration(a.Duration); err != nil {
-		return fmt.Errorf("invalid duration %q: %w", a.Duration, err)
+	if err := validateDuration("duration", a.Duration); err != nil {
+		return err
 	}
 
 	return nil
@@ -353,6 +364,9 @@ func validateRandomAction(a *Action) error {
 	return nil
 }
 
+// ValidateWithWarnings validates the Config and returns non-critical warnings.
+// Warnings include high probability values and destructive action types.
+// Returns warnings slice and an error if validation fails.
 func ValidateWithWarnings(cfg *Config) ([]string, error) {
 	if err := Validate(cfg); err != nil {
 		return nil, err
@@ -394,6 +408,9 @@ func isDestructiveAction(actionType string) bool {
 	return destructive[actionType]
 }
 
+// HasDestructiveActions checks if any enabled rules use destructive actions.
+// Destructive actions include abort and corrupt types.
+// Returns true if any destructive actions are found.
 func HasDestructiveActions(cfg *Config) bool {
 	for _, rule := range cfg.Rules {
 		if !rule.Enabled {
@@ -413,6 +430,9 @@ func HasDestructiveActions(cfg *Config) bool {
 	return false
 }
 
+// Summary generates a human-readable summary of the Config.
+// Includes version, rule counts, default probability, and action type distribution.
+// Returns a formatted string suitable for display.
 func Summary(cfg *Config) string {
 	var sb strings.Builder
 

@@ -55,18 +55,6 @@ func matchWildcard(pattern, value string) bool {
 	return true
 }
 
-func matchPathPattern(pattern, path string) bool {
-	return matchPattern(pattern, path)
-}
-
-func matchHeaderValue(pattern, value string) bool {
-	return matchPattern(strings.ToLower(pattern), strings.ToLower(value))
-}
-
-func matchQueryParamValue(pattern, value string) bool {
-	return matchPattern(pattern, value)
-}
-
 func matchMethod(method string, allowedMethods []string) bool {
 	if len(allowedMethods) == 0 {
 		return true
@@ -87,7 +75,7 @@ func matchPath(paths []string, requestPath string) bool {
 	}
 
 	for _, pattern := range paths {
-		if matchPathPattern(pattern, requestPath) {
+		if matchPattern(pattern, requestPath) {
 			return true
 		}
 	}
@@ -111,7 +99,7 @@ func matchHeaders(required map[string]string, requestHeaders map[string]string) 
 			return false
 		}
 
-		if !matchHeaderValue(pattern, value) {
+		if !matchPattern(strings.ToLower(pattern), strings.ToLower(value)) {
 			return false
 		}
 	}
@@ -130,7 +118,7 @@ func matchQueryParams(required map[string]string, requestParams map[string]strin
 			return false
 		}
 
-		if !matchQueryParamValue(pattern, value) {
+		if !matchPattern(pattern, value) {
 			return false
 		}
 	}

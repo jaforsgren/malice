@@ -25,6 +25,8 @@ const (
 	MaxResponseBodySize = 100 * 1024 * 1024  // 100MB max response body
 )
 
+// Proxy intercepts HTTP requests and injects failures based on configured rules.
+// It acts as a reverse proxy that evaluates requests against matchers and executes actions.
 type Proxy struct {
 	config    *config.Config
 	matcher   *matcher.Matcher
@@ -36,12 +38,16 @@ type Proxy struct {
 	mu        sync.RWMutex
 }
 
+// Config holds the proxy server configuration.
+// It specifies where to listen and where to forward requests.
 type Config struct {
 	ListenAddr string
 	TargetURL  string
 	Rules      *config.Config
 }
 
+// New creates a Proxy with the given configuration and metrics collector.
+// Returns an error if the target URL is invalid.
 func New(cfg *Config, collector *metrics.Collector) (*Proxy, error) {
 	targetURL, err := url.Parse(cfg.TargetURL)
 	if err != nil {
@@ -102,6 +108,8 @@ func New(cfg *Config, collector *metrics.Collector) (*Proxy, error) {
 	return p, nil
 }
 
+// ServeHTTP implements http.Handler to intercept and process requests.
+// It evaluates requests against rules and executes matching failure injections.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	requestID := generateRequestID()
 	defer p.recoverPanic(w, r, requestID)
@@ -511,6 +519,9 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 	return nil
 }
 
+// Start begins listening for HTTP requests on the configured address.
+// It starts the server in a goroutine and returns after confirming startup.
+// Returns an error if the server fails to start.
 func (p *Proxy) Start(ctx context.Context) error {
 	logger.Info().
 		Str("listen_addr", p.server.Addr).
@@ -535,6 +546,9 @@ func (p *Proxy) Start(ctx context.Context) error {
 	}
 }
 
+// Stop gracefully shuts down the proxy server.
+// It waits for active connections to complete or until the context deadline.
+// Returns an error if shutdown fails.
 func (p *Proxy) Stop(ctx context.Context) error {
 	logger.Info().Msg("stopping proxy server")
 
